@@ -2958,3 +2958,11 @@ msgstr "Нет результатов"
 #~ msgctxt "key"
 #~ msgid "Mail"
 #~ msgstr "Почта"
+
+#: src/pages/display/displaypage.cpp
+msgid "Could not apply the display arrangement."
+msgstr "Не удалось применить расположение мониторов."
+
+#: src/pages/display/displaypage.cpp
+msgid "Displays changed while arranging them. Try again."
+msgstr "Конфигурация мониторов изменилась. Попробуйте ещё раз."

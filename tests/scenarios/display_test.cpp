@@ -21,6 +21,8 @@
 #include "cutefish/display/display_types.h"
 #include "scenario.h"
 #include "ui/keys.h"
+#include "ui/segmented_control.h"
+#include "ui/test_input.h"
 #include "widgets/rowcombobox.h"
 
 using namespace cutefish;
@@ -51,10 +53,12 @@ using Request = std::tuple<std::string, bool, RequestedMode, uint32_t, uint32_t>
 class FakeServices
 {
 public:
-    FakeServices()
+    enum class Layout { Single, Extended, Mirrored, Three };
+
+    explicit FakeServices(Layout layout = Layout::Single, bool reject = false)
     {
         std::promise<void> ready;
-        m_thread = std::thread([this, &ready] { run(ready); });
+        m_thread = std::thread([this, &ready, layout, reject] { run(ready, layout, reject); });
         ready.get_future().get();
     }
 
@@ -67,7 +71,9 @@ public:
     // False when another connection owns a name: the page would talk to that
     // service instead.
     bool owned() const { return m_owned; }
+    void unplugLast() { m_handle.post([this] { m_unplug(); }); }
     std::vector<std::vector<Request>> requests() const { return locked(m_requests); }
+    std::vector<std::vector<Placement>> placements() const { return locked(m_placements); }
     std::vector<bool> previews() const { return locked(m_previews); }
     std::vector<std::string> confirmed() const { return locked(m_confirmed); }
     int32_t schedule() const { return locked(m_schedule); }
@@ -81,7 +87,7 @@ private:
         return value;
     }
 
-    void run(std::promise<void>& ready)
+    void run(std::promise<void>& ready, Layout layout, bool reject)
     {
         EventLoop loop;
         m_loop = &loop;
@@ -114,37 +120,115 @@ private:
         logical.scale120 = 180;
         logical.primary = true;
         std::vector<LogicalDisplay> logicals = {logical};
+        if (layout != Layout::Single) {
+            auto external = panel;
+            external.sessionId = external.connectorName = "DP-1";
+            external.connectionType = 2;
+            physical.push_back(external);
+            if (layout == Layout::Mirrored) {
+                logicals.front().destinations.push_back("DP-1");
+            } else {
+                logical.id = "DP-1";
+                logical.destinations = {"DP-1"};
+                logical.primary = false;
+                logical.x = layout == Layout::Three ? -logical.width : logical.width;
+                logicals.push_back(logical);
+                if (layout == Layout::Three) {
+                    external.sessionId = external.connectorName = "DP-2";
+                    physical.push_back(external);
+                    logical.id = "DP-2";
+                    logical.destinations = {"DP-2"};
+                    logical.x = logical.width;
+                    logicals.push_back(logical);
+                }
+            }
+        }
+        uint64_t generation = 1;
         uint64_t revision = 1;
+        std::vector<Placement> placements;
+        std::vector<LogicalDisplay> savedLogicals;
+        std::vector<Placement> savedPlacements;
         std::string previewToken;
 
         dbus::Object display(bus.get(), "/org/cutefish/DisplayConfig1", "org.cutefish.DisplayConfig1");
         display.addMethod("GetState", [&] {
-            return std::make_tuple(std::string("test"), std::string("seat0"), uint64_t(1), revision, physical,
-                                   logicals, std::vector<Placement>(), previewToken,
-                                   uint64_t(previewToken.empty() ? 0 : 1));
+            const auto deadline = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch() + 20s).count();
+            return std::make_tuple(std::string("test"), std::string("seat0"), generation, revision, physical,
+                                   logicals, placements, previewToken,
+                                   previewToken.empty() ? uint64_t(0) : uint64_t(deadline));
         });
+        m_unplug = [&] {
+            physical.pop_back();
+            logicals.pop_back();
+            display.emitSignal("StateChanged", ++generation, ++revision);
+        };
         const auto configure = [&](bool preview) {
             return [&, preview](const std::string&, uint64_t, uint64_t, const std::vector<Request>& displays,
-                                const std::string&, const std::vector<Placement>&, const MirrorGroups&) {
+                                const std::string&, const std::vector<Placement>& requested, const MirrorGroups&) {
                 std::string token;
                 {
                     std::lock_guard lock(m_mutex);
                     m_requests.push_back(displays);
                     m_previews.push_back(preview);
+                    m_placements.push_back(requested);
                     token = "token-" + std::to_string(m_requests.size());
                 }
-                if (preview)
+                if (reject) {
+                    display.emitSignal("OperationFinished", token, false, false, uint32_t(ErrorCode::CommitFailed),
+                                       std::string(), std::vector<std::string>(), generation, revision);
+                    return token;
+                }
+                if (preview) {
                     previewToken = token;
+                    savedLogicals = logicals;
+                    savedPlacements = placements;
+                }
                 ++revision;
                 for (const auto& [id, enabled, mode, scale120, rotation] : displays) {
-                    for (Mode& candidate : physical.front().modes)
-                        candidate.current = candidate.width == mode.width && candidate.height == mode.height;
-                    logicals.front().scale120 = scale120;
-                    logicals.front().rotation = rotation;
+                    for (auto& screen : physical) {
+                        if (screen.sessionId == id) {
+                            for (Mode& candidate : screen.modes)
+                                candidate.current = candidate.width == mode.width && candidate.height == mode.height;
+                        }
+                    }
+                    for (auto& screen : logicals) {
+                        if (screen.id == id) {
+                            screen.scale120 = scale120;
+                            screen.rotation = rotation;
+                        }
+                    }
+                }
+                placements = requested;
+                for (const auto& place : placements) {
+                    const auto child = std::find_if(logicals.begin(), logicals.end(),
+                                                    [&](const auto& monitor) { return monitor.id == place.displayId; });
+                    const auto parent = std::find_if(logicals.begin(), logicals.end(),
+                                                     [&](const auto& monitor) { return monitor.id == place.parentId; });
+                    if (child == logicals.end() || parent == logicals.end())
+                        continue;
+                    switch (place.edge) {
+                    case 0:
+                        child->x = parent->x + place.offset;
+                        child->y = parent->y - child->height;
+                        break;
+                    case 1:
+                        child->x = parent->x + parent->width;
+                        child->y = parent->y + place.offset;
+                        break;
+                    case 2:
+                        child->x = parent->x + place.offset;
+                        child->y = parent->y + parent->height;
+                        break;
+                    case 3:
+                        child->x = parent->x - child->width;
+                        child->y = parent->y + place.offset;
+                        break;
+                    }
                 }
                 display.emitSignal("OperationFinished", token, true, false, uint32_t(0), std::string(),
-                                   std::vector<std::string>(), uint64_t(1), revision);
-                display.emitSignal("StateChanged", uint64_t(1), revision);
+                                   std::vector<std::string>(), generation, revision);
+                display.emitSignal("StateChanged", generation, revision);
                 return token;
             };
         };
@@ -156,11 +240,13 @@ private:
                 m_confirmed.push_back(token);
             }
             previewToken.clear();
-            display.emitSignal("StateChanged", uint64_t(1), revision);
+            display.emitSignal("StateChanged", generation, revision);
         });
         display.addMethod("RevertConfiguration", [&](const std::string&) {
             previewToken.clear();
-            display.emitSignal("StateChanged", uint64_t(1), revision);
+            logicals = savedLogicals;
+            placements = savedPlacements;
+            display.emitSignal("StateChanged", generation, ++revision);
         });
         display.addSignal("StateChanged", "tt");
         display.addSignal("OperationFinished", "sbbusastt");
@@ -215,10 +301,12 @@ private:
     std::thread m_thread;
     EventLoop* m_loop = nullptr;
     LoopHandle m_handle;
+    std::function<void()> m_unplug;
     bool m_owned = false;
     mutable std::mutex m_mutex;
     std::vector<std::vector<Request>> m_requests;
     std::vector<bool> m_previews;
+    std::vector<std::vector<Placement>> m_placements;
     std::vector<std::string> m_confirmed;
     int32_t m_schedule = 0;
     std::vector<std::string> m_brightnessDisplays;
@@ -270,6 +358,7 @@ TEST_F(DisplayPageTest, NamesTheOnlyScreen)
 {
     EXPECT_EQ(driver().texts("display:name"), std::vector<std::string>{"Built-in Display"});
     EXPECT_FALSE(driver().shows("display:tabs"));
+    EXPECT_FALSE(driver().shows("display:map"));
     EXPECT_FALSE(driver().shows("display:arrangement"));
     EXPECT_FALSE(driver().shows("display:error"));
     EXPECT_EQ(currentText("display:resolution"), "2160 × 1440 (Recommended)");
@@ -322,4 +411,201 @@ TEST_F(DisplayPageTest, NightLightScheduleRows)
                             [](const std::string& text) { return text.find("30") != std::string::npos; }));
     choose("display:schedule", "Custom");
     ASSERT_TRUE(waitFor([this] { return driver().shows("display:from") && !driver().shows("display:sunset"); }));
+}
+
+namespace {
+
+PointF centre(RectF rect)
+{
+    return {rect.x + rect.width / 2, rect.y + rect.height / 2};
+}
+
+struct MapDrag
+{
+    PointF from;
+    PointF abovePrimary;
+};
+
+MapDrag dragAbovePrimary(TestDriver& driver)
+{
+    driver.layout();
+    const PointF primary = centre(driver.frame("display:monitor:1"));
+    const PointF external = centre(driver.frame("display:monitor:2"));
+    // The two 1440 × 960 logical rectangles start side by side.
+    return {external, {primary.x, primary.y - (external.x - primary.x) * 960 / 1440}};
+}
+
+} // namespace
+
+TEST(DisplayArrangement, MapSelectsTheExistingTabWithoutApplying)
+{
+    FakeServices services(FakeServices::Layout::Extended);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    ASSERT_TRUE(driver.click("display:monitor:2"));
+    auto* tabs = driver.find<SegmentedControl>("display:tabs");
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_EQ(tabs->currentIndex(), 1);
+    ASSERT_TRUE(driver.hasFocus("display:map"));
+    driver.typeKey(key::Left);
+    EXPECT_EQ(tabs->currentIndex(), 0);
+    EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplayArrangement, AppliesSnappedPlacementOnlyOnRelease)
+{
+    FakeServices services(FakeServices::Layout::Extended);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    const auto drag = dragAbovePrimary(driver);
+    TestInput::press(driver.window(), drag.from);
+    TestInput::movePointer(driver.window(), drag.abovePrimary);
+    driver.layout();
+    EXPECT_TRUE(services.requests().empty());
+    EXPECT_LT(centre(driver.frame("display:monitor:2")).y, centre(driver.frame("display:monitor:1")).y);
+    TestInput::release(driver.window(), drag.abovePrimary);
+    ASSERT_TRUE(waitFor([&] { return services.placements().size() == 1; }));
+    const auto placement = services.placements().front();
+    ASSERT_EQ(placement.size(), 1u);
+    EXPECT_EQ(placement[0].displayId, "DP-1");
+    EXPECT_EQ(placement[0].parentId, "eDP-1");
+    EXPECT_EQ(placement[0].edge, 0u);
+    EXPECT_EQ(placement[0].offset, 0);
+    EXPECT_TRUE(services.previews().front());
+    ASSERT_TRUE(waitFor([&] { return driver.dialog() != nullptr; }));
+    auto confirmation = scenario.dialog();
+    ASSERT_TRUE(confirmation);
+    confirmation->typeKey(key::Return);
+    ASSERT_TRUE(waitFor([&] { return services.confirmed().size() == 1; }));
+    ASSERT_TRUE(waitFor([&] {
+        return centre(driver.frame("display:monitor:2")).y < centre(driver.frame("display:monitor:1")).y;
+    }));
+}
+
+TEST(DisplayArrangement, EscapeAndReleaseOutsideTheMapNeverApply)
+{
+    FakeServices services(FakeServices::Layout::Extended);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    const auto drag = dragAbovePrimary(driver);
+    TestInput::press(driver.window(), drag.from);
+    TestInput::movePointer(driver.window(), drag.abovePrimary);
+    driver.typeKey(key::Escape);
+    TestInput::release(driver.window(), drag.abovePrimary);
+    EXPECT_NEAR(centre(driver.frame("display:monitor:2")).x, drag.from.x, 1);
+    const auto map = driver.frame("display:map");
+    TestInput::press(driver.window(), drag.from);
+    TestInput::movePointer(driver.window(), drag.abovePrimary);
+    TestInput::release(driver.window(), {map.x - 1, drag.from.y});
+    EXPECT_NEAR(centre(driver.frame("display:monitor:2")).x, drag.from.x, 1);
+    EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplayArrangement, RestoresThePreviousLayoutIfTheServiceRejectsIt)
+{
+    FakeServices services(FakeServices::Layout::Extended, true);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    const auto drag = dragAbovePrimary(driver);
+    TestInput::press(driver.window(), drag.from);
+    TestInput::movePointer(driver.window(), drag.abovePrimary);
+    TestInput::release(driver.window(), drag.abovePrimary);
+    ASSERT_TRUE(waitFor([&] { return services.requests().size() == 1 && driver.shows("display:error"); }));
+    EXPECT_NEAR(centre(driver.frame("display:monitor:2")).x, drag.from.x, 1);
+}
+
+TEST(DisplayArrangement, MirrorGroupHasOneImmovableTileAndTwoTabs)
+{
+    FakeServices services(FakeServices::Layout::Mirrored);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:1"); }));
+    EXPECT_FALSE(driver.shows("display:monitor:2"));
+    EXPECT_EQ(driver.text("display:monitor:1"), "1 + 2");
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 1));
+    const PointF from = centre(driver.frame("display:monitor:1"));
+    TestInput::press(driver.window(), from);
+    TestInput::movePointer(driver.window(), {from.x + 30, from.y});
+    TestInput::release(driver.window(), {from.x + 30, from.y});
+    EXPECT_EQ(driver.find<SegmentedControl>("display:tabs")->currentIndex(), 1);
+    EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplayArrangement, ThreeDisplaysCanAnchorToALaterTabAndRevert)
+{
+    FakeServices services(FakeServices::Layout::Three);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:3"); }));
+    const PointF left = centre(driver.frame("display:monitor:2"));
+    const PointF middle = centre(driver.frame("display:monitor:1"));
+    const PointF right = centre(driver.frame("display:monitor:3"));
+    const PointF target{right.x, right.y - (right.x - middle.x) * 960 / 1440};
+    TestInput::press(driver.window(), left);
+    TestInput::movePointer(driver.window(), target);
+    driver.layout();
+    EXPECT_TRUE(services.placements().empty());
+    TestInput::release(driver.window(), target);
+    ASSERT_TRUE(waitFor([&] { return services.placements().size() == 1 && driver.dialog() != nullptr; }));
+    const auto placements = services.placements().front();
+    ASSERT_EQ(placements.size(), 2u);
+    EXPECT_EQ(placements[0].displayId, "DP-2");
+    EXPECT_EQ(placements[0].parentId, "eDP-1");
+    EXPECT_EQ(placements[1].displayId, "DP-1");
+    EXPECT_EQ(placements[1].parentId, "DP-2");
+    EXPECT_EQ(placements[1].edge, 0u);
+    EXPECT_NEAR(centre(driver.frame("display:monitor:2")).x, centre(driver.frame("display:monitor:3")).x, 1);
+    auto confirmation = scenario.dialog();
+    ASSERT_TRUE(confirmation);
+    ASSERT_TRUE(confirmation->clickText("Revert"));
+    ASSERT_TRUE(waitFor([&] { return driver.dialog() == nullptr; }));
+    EXPECT_NEAR(centre(driver.frame("display:monitor:2")).x, left.x, 1);
+}
+
+TEST(DisplayArrangement, UnpluggingDuringADragDiscardsThePreview)
+{
+    FakeServices services(FakeServices::Layout::Extended);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    const auto drag = dragAbovePrimary(driver);
+    TestInput::press(driver.window(), drag.from);
+    TestInput::movePointer(driver.window(), drag.abovePrimary);
+    services.unplugLast();
+    ASSERT_TRUE(waitFor([&] { return !driver.shows("display:map") && driver.shows("display:name"); }));
+    TestInput::release(driver.window(), drag.abovePrimary);
+    EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplayArrangement, CanReachTheFarEdgeWhenDraggingByTheSideOfATile)
+{
+    FakeServices services(FakeServices::Layout::Extended);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    const PointF primary = centre(driver.frame("display:monitor:1"));
+    const PointF external = centre(driver.frame("display:monitor:2"));
+    const double width = external.x - primary.x;
+    const PointF from{external.x - 0.44 * width, external.y};
+    const PointF target{from.x - 2 * width, from.y};
+    TestInput::press(driver.window(), from);
+    TestInput::movePointer(driver.window(), target);
+    TestInput::release(driver.window(), target);
+    ASSERT_TRUE(waitFor([&] { return services.placements().size() == 1; }));
+    const auto placement = services.placements().front();
+    ASSERT_EQ(placement.size(), 1u);
+    EXPECT_EQ(placement[0].edge, 3u);
+    EXPECT_EQ(placement[0].offset, 0);
 }

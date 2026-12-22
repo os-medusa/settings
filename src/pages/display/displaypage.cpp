@@ -17,6 +17,7 @@
 #include "base/timer.h"
 #include "cutefish/display/night_light.h"
 #include "cutefish/display/screen.h"
+#include "displaymap.h"
 #include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/cell_layout.h"
@@ -229,6 +230,15 @@ public:
         m_screens = content()->addChild<ColumnLayout>();
         m_screens->setSpacing(metrics::sectionLabelSpacing);
         m_screens->setLayoutHints({.fillWidth = true});
+        m_mapCard = m_screens->addChild<Card>();
+        m_map = m_mapCard->addChild<DisplayMap>();
+        m_map->onSelected = [this](int row) {
+            m_screenTabs->setCurrentIndex(row, true);
+            updateScreens();
+        };
+        m_map->onMoved = [this](const std::string& id, displaygeometry::Point position) {
+            applyMapPosition(id, position);
+        };
         // A single screen is named; several are picked between here.
         m_screenName = m_screens->addChild<SectionLabel>();
         m_screenName->setName("display:name");
@@ -261,6 +271,14 @@ public:
         m_temperatureTimer.onTimeout = [this] { m_nightLight.setTemperature(m_pendingTemperature); };
 
         m_subscriptions.push_back(m_screen.stateChanged.connect([this] { updateScreens(); }));
+        m_subscriptions.push_back(m_layoutClient.stateChanged.connect([this] { updateScreens(); }));
+        m_subscriptions.push_back(m_layoutClient.operationFinished.connect([this](DisplayClient::Operation result) {
+            m_layoutBusy = false;
+            if (!result.succeeded || result.degraded)
+                m_layoutError = result.message.empty() ? tr("Could not apply the display arrangement.")
+                                                       : std::move(result.message);
+            updateScreens();
+        }));
         m_subscriptions.push_back(m_screen.outputModel().rowsChanged.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_screen.outputModel().changed.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_brightness.changed.connect([this] { updateBrightness(); }));
@@ -277,6 +295,81 @@ public:
 private:
     OutputModel& outputs() { return m_screen.outputModel(); }
     int currentRow() const { return std::max(0, m_screenTabs->currentIndex()); }
+
+    void applyMapPosition(const std::string& moved, displaygeometry::Point position)
+    {
+        // A map drag already specifies an exact geometry. OutputModel's
+        // manual position editor infers placements in row order; that can
+        // move a different screen if the chosen neighbour is in a later tab.
+        // Send the exact tree through the existing versioned preview API.
+        const auto& state = m_layoutClient.state();
+        if (m_layoutBusy || !m_layoutClient.available() || !state.previewToken.empty()
+            || !m_screen.available() || m_screen.busy() || m_screen.pendingConfirmation())
+            return;
+
+        const auto& model = outputs();
+        const auto requests = model.requests();
+        const auto stale = [this] {
+            m_layoutError = tr("Displays changed while arranging them. Try again.");
+            updateScreens();
+        };
+        std::vector<displaygeometry::Rect> boxes;
+        std::vector<std::string> ids;
+        const std::string primary = model.primary();
+        std::size_t root = state.logical.size();
+        bool foundMoved = false;
+        for (const auto& logical : state.logical) {
+            if (logical.destinations.empty())
+                return stale();
+            const std::string& id = logical.destinations.front();
+            int row = 0;
+            while (row < model.count() && model.id(row) != id)
+                ++row;
+            const auto request = std::find_if(requests.begin(), requests.end(),
+                                              [&](const auto& candidate) { return candidate.id == id; });
+            // The two clients must agree on the topology and geometry when
+            // the drop is applied, including changes that keep the origin.
+            if (row == model.count() || request == requests.end() || !model.isEnabled(row)
+                || model.replicationSourceIndex(row) > 0 || model.isPrimary(row) != logical.primary
+                || model.position(row) != OutputModel::Point{logical.x, logical.y}
+                || displaygeometry::logicalSize(request->mode.width, request->mode.height, request->scale120,
+                                                request->rotation)
+                           != displaygeometry::Size{logical.width, logical.height})
+                return stale();
+            if (id == primary)
+                root = ids.size();
+            ids.push_back(id);
+            boxes.push_back({{logical.x, logical.y}, {logical.width, logical.height}});
+            if (id == moved) {
+                boxes.back().position = position;
+                foundMoved = true;
+            }
+        }
+        std::size_t independent = 0;
+        for (int row = 0; row < model.count(); ++row) {
+            if (model.isEnabled(row) && model.replicationSourceIndex(row) == 0)
+                ++independent;
+        }
+        if (!foundMoved || independent != boxes.size())
+            return stale();
+
+        const auto tree = displaygeometry::placementTree(boxes, root);
+        if (!tree)
+            return stale();
+        std::vector<Placement> placements;
+        for (const auto& edge : *tree)
+            placements.push_back({ids[edge.display], ids[edge.parent], uint32_t(edge.side), edge.offset});
+
+        // Keep modes, mirror groups and the primary as they are on the
+        // service's current revision, rather than editing a second draft.
+        OutputModel current;
+        current.setState(state);
+        m_layoutError.clear();
+        m_layoutBusy = m_layoutClient.apply(current.requests(), primary, placements, current.mirrorGroups(), true);
+        if (!m_layoutBusy)
+            m_layoutError = tr("Could not apply the display arrangement.");
+        updateScreens();
+    }
 
     void buildModes()
     {
@@ -414,8 +507,10 @@ private:
         OutputModel& model = outputs();
         const int count = model.count();
         std::vector<std::string> names;
-        for (int row = 0; row < count; ++row)
-            names.push_back(model.name(row).empty() ? tr("Screen") : model.name(row));
+        for (int row = 0; row < count; ++row) {
+            const auto name = model.name(row).empty() ? tr("Screen") : model.name(row);
+            names.push_back(count > 1 ? std::to_string(row + 1) + " · " + name : name);
+        }
         if (names != m_tabNames) {
             m_tabNames = names;
             const int current = m_screenTabs->currentIndex();
@@ -427,7 +522,13 @@ private:
         m_screenTabs->setVisible(count > 1);
         const int row = currentRow();
         m_screenName->setText(count > 0 && !model.name(row).empty() ? model.name(row) : tr("Screen"));
-        m_screenPage->setEnabled(m_screen.available() && !m_screen.busy() && !m_screen.pendingConfirmation());
+        if (m_screen.busy())
+            m_layoutError.clear();
+        m_screenPage->setEnabled(m_screen.available() && !m_screen.busy() && !m_screen.pendingConfirmation()
+                                 && !m_layoutBusy && m_layoutClient.state().previewToken.empty());
+
+        m_mapCard->setEnabled(m_screenPage->isEnabled() && m_layoutClient.available());
+        m_mapCard->setVisible(m_map->refresh(model, row));
 
         if (count > 0) {
             const std::vector<std::string> resolutions = model.resolutions(row);
@@ -483,9 +584,9 @@ private:
         }
         updateBrightness();
 
-        m_errorCard->setVisible(m_screen.loaded() && (!m_screen.available() || !m_screen.error().empty()));
-        m_error->setText(m_screen.available() ? m_screen.error()
-                                              : tr("Display configuration is unavailable in this session."));
+        const auto error = m_layoutError.empty() ? m_screen.error() : m_layoutError;
+        m_errorCard->setVisible(m_screen.loaded() && (!m_screen.available() || !error.empty()));
+        m_error->setText(m_screen.available() ? error : tr("Display configuration is unavailable in this session."));
         updateConfirmation();
     }
 
@@ -550,6 +651,9 @@ private:
     }
 
     Screen m_screen;
+    DisplayClient m_layoutClient{"org.cutefish.DisplayConfig"};
+    bool m_layoutBusy = false;
+    std::string m_layoutError;
     NightLight m_nightLight;
     Brightness m_brightness;
     base::Timer m_brightnessTimer;
@@ -557,6 +661,8 @@ private:
     double m_pendingTemperature = 0;
     std::vector<std::string> m_tabNames;
     ColumnLayout* m_screens;
+    Card* m_mapCard;
+    DisplayMap* m_map;
     SectionLabel* m_screenName;
     SegmentedControl* m_screenTabs;
     ColumnLayout* m_screenPage;
