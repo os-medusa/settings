@@ -216,6 +216,40 @@ void DisplayMap::paint(Painter& painter)
     painter.restore();
 }
 
+// Enlarge the *whole* map around the point being held, not just the moving
+// tile. Its grip stays under the pointer, and labels, guides, hit testing
+// and the logical-coordinate conversion continue to use one projection.
+void DisplayMap::zoomAtGrip(std::size_t index, PointF grip)
+{
+    const RectF tile = project(m_tiles[index].box);
+    const double grabX = grip.x - tile.x, grabY = grip.y - tile.y;
+    double left = tile.x, right = tile.right(), top = tile.y, bottom = tile.bottom();
+    for (std::size_t i = 0; i < m_tiles.size(); ++i) {
+        if (i == index)
+            continue;
+        const RectF other = project(m_tiles[i].box);
+        // Every point at which the held tile can touch this neighbour must
+        // remain reachable with this particular grip, even near a corner.
+        left = std::min(left, other.x - tile.width + grabX);
+        right = std::max(right, other.right() + grabX);
+        top = std::min(top, other.y - tile.height + grabY);
+        bottom = std::max(bottom, other.bottom() + grabY);
+    }
+    const RectF area = localRect();
+    double zoom = 1.35;
+    const auto limit = [&zoom](double available, double extent) {
+        if (extent > 0)
+            zoom = std::min(zoom, (available - 4.0) / extent);
+    };
+    limit(grip.x, grip.x - left);
+    limit(area.width - grip.x, right - grip.x);
+    limit(grip.y, grip.y - top);
+    limit(area.height - grip.y, bottom - grip.y);
+    zoom = std::max(1.0, zoom);
+    m_origin = {grip.x + (m_origin.x - grip.x) * zoom, grip.y + (m_origin.y - grip.y) * zoom};
+    m_scale *= zoom;
+}
+
 void DisplayMap::pointerPress(const PointerEvent& event)
 {
     if (event.button != MouseButton::Left)
@@ -230,7 +264,7 @@ void DisplayMap::pointerPress(const PointerEvent& event)
         if (onSelected)
             onSelected(row);
         if (isEnabled() && m_tiles.size() > 1 && i <= m_tiles.size() && m_tiles[i - 1].id == id) {
-            m_drag = Drag{i - 1, event.position, m_scale, m_tiles[i - 1].box.position, false, std::nullopt};
+            m_drag = Drag{i - 1, event.position, m_origin, m_scale, m_tiles[i - 1].box.position};
             setCursorShape(CursorShape::Grabbing);
         }
         return;
@@ -248,13 +282,17 @@ void DisplayMap::pointerMove(const PointerEvent& event)
     drag.drop.reset();
     auto position = m_boxes[drag.tile].position;
     if (drag.moved && localRect().contains(event.position)) {
+        if (!drag.zoomed) {
+            zoomAtGrip(drag.tile, drag.start);
+            drag.zoomed = true;
+        }
         constexpr int coordinateLimit = 32768;
         const auto moved = [&](int start, double delta) {
-            return int(std::lround(std::clamp(start + delta / drag.scale, -double(coordinateLimit),
+            return int(std::lround(std::clamp(start + delta / m_scale, -double(coordinateLimit),
                                              double(coordinateLimit))));
         };
         position = {moved(position.x, dx), moved(position.y, dy)};
-        drag.drop = geo::snap(m_boxes, drag.tile, position, drag.scale);
+        drag.drop = geo::snap(m_boxes, drag.tile, position, m_scale);
     } else {
         drag.moved = false;
     }
@@ -280,6 +318,8 @@ void DisplayMap::cancelDrag()
 {
     if (!m_drag)
         return;
+    m_origin = m_drag->idleOrigin;
+    m_scale = m_drag->idleScale;
     m_drag.reset();
     setCursorShape(CursorShape::Grab);
     requestLayout();

@@ -28,7 +28,7 @@ public:
     std::function<void(int)> onSelected;
     std::function<void(const std::string&, displaygeometry::Point)> onMoved;
 
-    cutefish::ui::SizeF sizeHint() const override { return {0, 212}; }
+    cutefish::ui::SizeF sizeHint() const override { return {0, 300}; }
     bool acceptsPointer() const override { return true; }
     bool acceptsFocus() const override { return m_tiles.size() > 1; }
 
@@ -65,12 +65,15 @@ private:
     {
         std::size_t tile;
         cutefish::ui::PointF start;
-        double scale;
+        cutefish::ui::PointF idleOrigin;
+        double idleScale;
         displaygeometry::Point target;
+        bool zoomed = false;
         bool moved = false;
         std::optional<displaygeometry::Drop> drop;
     };
 
+    void zoomAtGrip(std::size_t tile, cutefish::ui::PointF grip);
     void cancelDrag();
     bool selected(const Tile&) const;
     cutefish::ui::RectF project(displaygeometry::Rect) const;

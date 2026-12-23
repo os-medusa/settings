@@ -426,13 +426,23 @@ struct MapDrag
     PointF abovePrimary;
 };
 
-MapDrag dragAbovePrimary(TestDriver& driver)
+void beginMapDrag(TestDriver& driver, PointF grip)
+{
+    TestInput::press(driver.window(), grip);
+    TestInput::movePointer(driver.window(), {grip.x + 6, grip.y});
+    driver.layout();
+}
+
+MapDrag beginDragAbovePrimary(TestDriver& driver)
 {
     driver.layout();
+    const PointF grip = centre(driver.frame("display:monitor:2"));
+    beginMapDrag(driver, grip);
     const PointF primary = centre(driver.frame("display:monitor:1"));
     const PointF external = centre(driver.frame("display:monitor:2"));
     // The two 1440 × 960 logical rectangles start side by side.
-    return {external, {primary.x, primary.y - (external.x - primary.x) * 960 / 1440}};
+    const double width = external.x - primary.x;
+    return {grip, {grip.x - width, grip.y - width * 960 / 1440}};
 }
 
 } // namespace
@@ -454,6 +464,37 @@ TEST(DisplayArrangement, MapSelectsTheExistingTabWithoutApplying)
     EXPECT_TRUE(services.requests().empty());
 }
 
+TEST(DisplayArrangement, RealDragZoomsEveryOutputAboutTheGripWithoutChangingTheLayout)
+{
+    FakeServices services(FakeServices::Layout::Extended);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
+    // A number's frame spans the tile minus fixed 4 px insets on both sides.
+    const auto number1 = [&] { return driver.frame("display:monitor:1"); };
+    const auto number2 = [&] { return driver.frame("display:monitor:2"); };
+    const auto first = number1(), second = number2();
+    const PointF grip = centre(second);
+    TestInput::press(driver.window(), grip);
+    driver.layout();
+    EXPECT_NEAR(number1().width, first.width, 1); // Selecting a tab alone does not zoom.
+    TestInput::movePointer(driver.window(), {grip.x + 6, grip.y});
+    driver.layout();
+    const double zoom = (number2().width + 8) / (second.width + 8);
+    EXPECT_GT(zoom, 1.10);
+    EXPECT_LE(zoom, 1.36);
+    EXPECT_NEAR(number1().width + 8, (first.width + 8) * zoom, 1);
+    EXPECT_NEAR(centre(number1()).x, grip.x + (centre(first).x - grip.x) * zoom, 1);
+    EXPECT_NEAR(centre(number2()).x, grip.x, 1); // Still snapped to the original edge.
+    driver.typeKey(key::Escape);
+    TestInput::release(driver.window(), grip);
+    driver.layout();
+    EXPECT_NEAR(number1().width, first.width, 1);
+    EXPECT_NEAR(centre(number2()).x, grip.x, 1);
+    EXPECT_TRUE(services.requests().empty());
+}
+
 TEST(DisplayArrangement, AppliesSnappedPlacementOnlyOnRelease)
 {
     FakeServices services(FakeServices::Layout::Extended);
@@ -461,8 +502,7 @@ TEST(DisplayArrangement, AppliesSnappedPlacementOnlyOnRelease)
     Scenario scenario("display");
     auto& driver = scenario.driver;
     ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
-    const auto drag = dragAbovePrimary(driver);
-    TestInput::press(driver.window(), drag.from);
+    const auto drag = beginDragAbovePrimary(driver);
     TestInput::movePointer(driver.window(), drag.abovePrimary);
     driver.layout();
     EXPECT_TRUE(services.requests().empty());
@@ -493,8 +533,7 @@ TEST(DisplayArrangement, EscapeAndReleaseOutsideTheMapNeverApply)
     Scenario scenario("display");
     auto& driver = scenario.driver;
     ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
-    const auto drag = dragAbovePrimary(driver);
-    TestInput::press(driver.window(), drag.from);
+    const auto drag = beginDragAbovePrimary(driver);
     TestInput::movePointer(driver.window(), drag.abovePrimary);
     driver.typeKey(key::Escape);
     TestInput::release(driver.window(), drag.abovePrimary);
@@ -514,8 +553,7 @@ TEST(DisplayArrangement, RestoresThePreviousLayoutIfTheServiceRejectsIt)
     Scenario scenario("display");
     auto& driver = scenario.driver;
     ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
-    const auto drag = dragAbovePrimary(driver);
-    TestInput::press(driver.window(), drag.from);
+    const auto drag = beginDragAbovePrimary(driver);
     TestInput::movePointer(driver.window(), drag.abovePrimary);
     TestInput::release(driver.window(), drag.abovePrimary);
     ASSERT_TRUE(waitFor([&] { return services.requests().size() == 1 && driver.shows("display:error"); }));
@@ -548,10 +586,10 @@ TEST(DisplayArrangement, ThreeDisplaysCanAnchorToALaterTabAndRevert)
     auto& driver = scenario.driver;
     ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:3"); }));
     const PointF left = centre(driver.frame("display:monitor:2"));
+    beginMapDrag(driver, left);
     const PointF middle = centre(driver.frame("display:monitor:1"));
     const PointF right = centre(driver.frame("display:monitor:3"));
     const PointF target{right.x, right.y - (right.x - middle.x) * 960 / 1440};
-    TestInput::press(driver.window(), left);
     TestInput::movePointer(driver.window(), target);
     driver.layout();
     EXPECT_TRUE(services.placements().empty());
@@ -579,8 +617,7 @@ TEST(DisplayArrangement, UnpluggingDuringADragDiscardsThePreview)
     Scenario scenario("display");
     auto& driver = scenario.driver;
     ASSERT_TRUE(waitFor([&] { return driver.shows("display:monitor:2"); }));
-    const auto drag = dragAbovePrimary(driver);
-    TestInput::press(driver.window(), drag.from);
+    const auto drag = beginDragAbovePrimary(driver);
     TestInput::movePointer(driver.window(), drag.abovePrimary);
     services.unplugLast();
     ASSERT_TRUE(waitFor([&] { return !driver.shows("display:map") && driver.shows("display:name"); }));
@@ -599,8 +636,10 @@ TEST(DisplayArrangement, CanReachTheFarEdgeWhenDraggingByTheSideOfATile)
     const PointF external = centre(driver.frame("display:monitor:2"));
     const double width = external.x - primary.x;
     const PointF from{external.x - 0.44 * width, external.y};
-    const PointF target{from.x - 2 * width, from.y};
-    TestInput::press(driver.window(), from);
+    beginMapDrag(driver, from);
+    const double dragWidth = centre(driver.frame("display:monitor:2")).x - centre(driver.frame("display:monitor:1")).x;
+    const PointF target{from.x - 2 * dragWidth, from.y};
+    EXPECT_TRUE(driver.frame("display:map").contains(target));
     TestInput::movePointer(driver.window(), target);
     TestInput::release(driver.window(), target);
     ASSERT_TRUE(waitFor([&] { return services.placements().size() == 1; }));
