@@ -14,6 +14,7 @@
 #include "cutefish/appearance/appearance.h"
 #include "pages/wallpaper/wallpapergrid.h"
 #include "pages/wallpaper/heicdetails.h"
+#include "base/dbus.h"
 #include "pages/wallpaper/wallpapers.h"
 #include "ui/file_chooser.h"
 #include "ui/label.h"
@@ -143,9 +144,9 @@ private:
         status(tr("Reading HEIC wallpaper…"));
         const auto request = ++m_selection;
         m_import.onFinished = [this, request](int code, bool crashed) {
-            // Never override a subsequent grid or color selection.
-            if (m_selection != request) return;
+            const bool superseded = m_selection != request;
             if (code || crashed) {
+                if (superseded) return;
                 auto why = m_import.standardError();
                 why = why.substr(0, why.find_first_of("\r\n"));
                 if (why.size() > 500) why.clear();
@@ -158,7 +159,13 @@ private:
             if (!out.empty() && out.back() == '\n') out.pop_back();
             if (out.empty() || out.size() > 4096 || out.find_first_of("\r\n") != std::string::npos ||
                 out.find('\0') != std::string::npos || !medusa::wallpaper::Asset::load(out, managedRoot())) {
-                status(tr("The importer did not return a valid HEIC wallpaper."));
+                if (!superseded) status(tr("The importer did not return a valid HEIC wallpaper."));
+                return;
+            }
+            if (superseded) {
+                base::dbus::Proxy(base::dbus::Connection::session(), "org.cutefish.Services",
+                                  "/org/cutefish/Services/Appearance", "org.cutefish.Services.Appearance")
+                        .send("registerUserWallpaper", out);
                 return;
             }
             status({});
