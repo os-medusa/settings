@@ -2860,3 +2860,27 @@ msgstr ""
 #: src/window/sidebar.cpp
 msgid "No results"
 msgstr ""
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Background opacity"
+msgstr ""
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Clock"
+msgstr ""
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Show date"
+msgstr ""
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Show seconds"
+msgstr ""
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Background tint"
+msgstr ""
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Match wallpaper"
+msgstr ""

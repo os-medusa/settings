@@ -9,6 +9,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/i18n.h"
+#include "ui/row_combo_box.h"
+#include "ui/switch.h"
+#include "widgets/sliderrow.h"
 #include "scenario.h"
 #include "service_thread.h"
 
@@ -97,4 +101,73 @@ TEST(MenuBarPage, TheBackgroundSwitchTellsTheMenuBar)
     }));
     std::lock_guard guard(mutex);
     EXPECT_EQ(calls.size(), 1u);
+}
+
+TEST(MenuBarPage, ClockSwitchesAndOpacitySliderCallTheShell)
+{
+    if (!settings::testing::hasSessionBus())
+        GTEST_SKIP() << "no session bus";
+    std::mutex mutex;
+    std::vector<std::pair<std::string, bool>> changes;
+    int opacity = -1;
+    std::string tint;
+    ServiceThread service("org.cutefish.MenuBar", [&](dbus::Connection& bus) {
+        auto object = std::make_shared<dbus::Object>(&bus, "/MenuBar", "org.cutefish.MenuBar");
+        for (const std::string method : {"setClockDateShown", "setClockSecondsShown"})
+            object->addMethod(method, [&, method](bool shown) {
+                std::lock_guard guard(mutex);
+                changes.emplace_back(method, shown);
+            });
+        object->addMethod("setBackgroundShown", [](bool) {});
+        object->addMethod("setBackgroundTone", [&](const std::string& value) {
+            std::lock_guard guard(mutex);
+            tint = value;
+        });
+        object->addMethod("setBackgroundOpacity", [&](int32_t percent) {
+            std::lock_guard guard(mutex);
+            opacity = percent;
+        });
+        object->publish();
+        return object;
+    });
+    ASSERT_TRUE(service.start());
+    Scenario scenario("menubar");
+    auto& driver = scenario.driver;
+    const auto* date = driver.find<Switch>("menubar:clockDateSwitch");
+    const auto* seconds = driver.find<Switch>("menubar:clockSecondsSwitch");
+    ASSERT_NE(date, nullptr);
+    ASSERT_NE(seconds, nullptr);
+    const bool newDate = !date->isChecked();
+    const bool newSeconds = !seconds->isChecked();
+    driver.click("menubar:clockDateSwitch");
+    driver.click("menubar:clockSecondsSwitch");
+    const auto* background = driver.find<Switch>("menubar:backgroundSwitch");
+    ASSERT_NE(background, nullptr);
+    if (background->isChecked())
+        driver.click("menubar:backgroundSwitch");
+    EXPECT_FALSE(driver.shows("menubar:opacity"));
+    EXPECT_FALSE(driver.shows("menubar:tint"));
+    driver.click("menubar:backgroundSwitch");
+    ASSERT_TRUE(driver.shows("menubar:opacity"));
+    const auto* combo = driver.find<RowComboBox>("menubar:tint");
+    ASSERT_NE(combo, nullptr);
+    ASSERT_EQ(combo->count(), 3);
+    const int target = combo->currentIndex() == 2 ? 1 : 2;
+    ASSERT_TRUE(driver.click("menubar:tint"));
+    ASSERT_TRUE(driver.choosePopupItem(cutefish::i18n::tr(target == 2 ? "Dark" : "Light")));
+    ASSERT_TRUE(driver.dragSlider("menubar:opacity", 0.4, 1.0));
+    ASSERT_TRUE(TestDriver::waitFor([&] {
+        std::lock_guard guard(mutex);
+        return opacity == 100 && tint == (target == 2 ? "dark" : "light") && changes.size() >= 2;
+    }));
+    // SliderRow settles 300 ms after the final drag; the thumb must stay at
+    // the selected value rather than jumping to the initial one.
+    TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(500));
+    const auto* slider = driver.find<settings::SliderRow>("menubar:opacity");
+    ASSERT_NE(slider, nullptr);
+    EXPECT_EQ(slider->value(), 100);
+    std::lock_guard guard(mutex);
+    const std::vector<std::pair<std::string, bool>> expected = {
+        {"setClockDateShown", newDate}, {"setClockSecondsShown", newSeconds}};
+    EXPECT_EQ(changes, expected);
 }

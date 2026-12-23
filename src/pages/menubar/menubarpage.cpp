@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,11 +13,14 @@
 #include "base/settings.h"
 #include "ui/check_box.h"
 #include "ui/layout.h"
+#include "ui/slider.h"
 #include "ui/switch.h"
 #include "widgets/card.h"
 #include "widgets/listrow.h"
 #include "widgets/rowicon.h"
+#include "widgets/rowcombobox.h"
 #include "widgets/sections.h"
+#include "widgets/sliderrow.h"
 #include "window/page.h"
 #include "window/pagelist.h"
 #include "window/settingswindow.h"
@@ -48,6 +53,11 @@ public:
         m_sound = shell.boolValue("MenuBar/ShowSound", true);
         m_bluetooth = shell.boolValue("MenuBar/ShowBluetooth", false);
         m_background = shell.boolValue("MenuBar/ShowBackground", false);
+        const std::string tone = shell.stringValue("MenuBar/BackgroundTone", "wallpaper");
+        m_tone = tone == "light" ? 1 : tone == "dark" ? 2 : 0;
+        m_opacity = int(std::clamp<int64_t>(shell.intValue("MenuBar/BackgroundOpacity", 60), 20, 100));
+        m_clockDate = shell.boolValue("MenuBar/ShowClockDate", true);
+        m_clockSeconds = shell.boolValue("MenuBar/ShowClockSeconds", false);
     }
 
     bool isControlShown(const std::string& control) const
@@ -85,6 +95,36 @@ public:
         m_background = shown;
     }
 
+    int toneIndex() const { return m_tone; }
+    void setToneIndex(int index)
+    {
+        static constexpr const char* tones[] = {"wallpaper", "light", "dark"};
+        if (index >= 0 && index < 3 && index != m_tone) {
+            m_menuBar.send("setBackgroundTone", std::string(tones[index]));
+            m_tone = index;
+        }
+    }
+    int backgroundOpacity() const { return m_opacity; }
+    void setBackgroundOpacity(int value)
+    {
+        if (m_opacity != value) {
+            m_menuBar.send("setBackgroundOpacity", int32_t(value));
+            m_opacity = value;
+        }
+    }
+    bool clockDateShown() const { return m_clockDate; }
+    void setClockDateShown(bool shown)
+    {
+        m_menuBar.send("setClockDateShown", shown);
+        m_clockDate = shown;
+    }
+    bool clockSecondsShown() const { return m_clockSeconds; }
+    void setClockSecondsShown(bool shown)
+    {
+        m_menuBar.send("setClockSecondsShown", shown);
+        m_clockSeconds = shown;
+    }
+
 private:
     dbus::Proxy m_menuBar;
     bool m_wifi = true;
@@ -92,6 +132,10 @@ private:
     bool m_sound = true;
     bool m_bluetooth = false;
     bool m_background = false;
+    int m_tone = 0;
+    int m_opacity = 60;
+    bool m_clockDate = true;
+    bool m_clockSeconds = false;
 };
 
 // A check box, the control's tile and its name; a click anywhere on the row
@@ -146,7 +190,30 @@ public:
         background->setName("menubar:background");
         background->control()->setName("menubar:backgroundSwitch");
         background->setChecked(m_settings.isBackgroundShown());
-        background->onToggled = [this](bool checked) { m_settings.setBackgroundShown(checked); };
+        ComboRow* tone = appearance->addChild<ComboRow>(tr("Background tint"));
+        tone->control()->setName("menubar:tint");
+        tone->control()->setItems(std::vector<std::string>{tr("Match wallpaper"), tr("Light"), tr("Dark")});
+        tone->control()->setCurrentIndex(m_settings.toneIndex());
+        tone->control()->onActivated = [this](int index) { m_settings.setToneIndex(index); };
+        tone->setVisible(m_settings.isBackgroundShown());
+        SliderRow* opacity = appearance->addChild<SliderRow>(tr("Background opacity"));
+        opacity->setName("menubar:opacity");
+        opacity->slider()->setName("menubar:opacitySlider");
+        opacity->setRange(20, 100);
+        opacity->setStepSize(1);
+        opacity->slider()->setSnapMode(Slider::SnapMode::SnapAlways);
+        opacity->setCaptions("20%", "100%");
+        opacity->setValue(m_settings.backgroundOpacity());
+        opacity->setVisible(m_settings.isBackgroundShown());
+        opacity->onMoved = [this, opacity](double value) {
+            m_settings.setBackgroundOpacity(int(std::lround(value)));
+            opacity->setValue(m_settings.backgroundOpacity());
+        };
+        background->onToggled = [this, opacity, tone](bool checked) {
+            m_settings.setBackgroundShown(checked);
+            opacity->setVisible(checked);
+            tone->setVisible(checked);
+        };
 
         Section* controls = content()->addChild<Section>(tr("Menu Bar Controls"));
         Card* list = controls->addChild<Card>(Card::Style::List);
@@ -154,6 +221,17 @@ public:
         addControl(window, list, MenuBarSettings::kBluetooth, "bluetooth");
         addControl(window, list, MenuBarSettings::kBattery, "battery");
         addControl(window, list, MenuBarSettings::kSound, "sound");
+
+        Section* clock = content()->addChild<Section>(tr("Clock"));
+        Card* clockOptions = clock->addChild<Card>(Card::Style::List);
+        SwitchRow* date = clockOptions->addChild<SwitchRow>(tr("Show date"));
+        date->control()->setName("menubar:clockDateSwitch");
+        date->setChecked(m_settings.clockDateShown());
+        date->onToggled = [this](bool shown) { m_settings.setClockDateShown(shown); };
+        SwitchRow* seconds = clockOptions->addChild<SwitchRow>(tr("Show seconds"));
+        seconds->control()->setName("menubar:clockSecondsSwitch");
+        seconds->setChecked(m_settings.clockSecondsShown());
+        seconds->onToggled = [this](bool shown) { m_settings.setClockSecondsShown(shown); };
     }
 
 private:

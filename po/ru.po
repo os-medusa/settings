@@ -2966,3 +2966,27 @@ msgstr "Не удалось применить расположение мони
 #: src/pages/display/displaypage.cpp
 msgid "Displays changed while arranging them. Try again."
 msgstr "Конфигурация мониторов изменилась. Попробуйте ещё раз."
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Background opacity"
+msgstr "Непрозрачность фона"
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Clock"
+msgstr "Часы"
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Show date"
+msgstr "Показывать дату"
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Show seconds"
+msgstr "Показывать секунды"
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Background tint"
+msgstr "Оттенок фона"
+
+#: src/pages/menubar/menubarpage.cpp
+msgid "Match wallpaper"
+msgstr "В тон обоям"

@@ -4,6 +4,19 @@ The System Settings application for Cutefish Desktop.
 
 <img src="screenshots/settings.png" alt="Settings" width="937">
 
+## Menu bar appearance
+
+In **Settings → Menu Bar**, turn on the menu bar background to choose a tint
+(wallpaper, light or dark) and its opacity (20–100%). Under **Clock**, choose
+whether to show the date and seconds. Hiding the date leaves the clock and its
+notification-center button in place. The defaults are unchanged: no background,
+wallpaper tint at 60% when enabled, date shown and seconds hidden.
+
+These controls need the matching menu-bar implementation in
+`os-medusa/cutefish-compositor` (branch `feature/panel-appearance`).
+Once both components are running, changes apply immediately and persist across
+logins. The compositor's forced opaque mode takes precedence over tint and opacity.
+
 ## Dependencies
 
 Settings is built on [cutefish-toolkit](https://github.com/cutefishos/cutefish-toolkit)
