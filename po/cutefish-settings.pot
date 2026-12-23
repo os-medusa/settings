@@ -1013,7 +1013,7 @@ msgstr ""
 msgid "Minimized windows area"
 msgstr ""
 
-#: src/pages/dock/dockpage.cpp
+#: src/pages/dock/dockpage.cpp src/window/sidebar.cpp
 msgid "Desktop"
 msgstr ""
 
@@ -3120,4 +3120,20 @@ msgstr ""
 
 #: src/pages/display/colorpanel.cpp
 msgid "The HDR output mode could not be committed"
+msgstr ""
+
+#: src/window/sidebar.cpp
+msgid "Connectivity & Battery"
+msgstr ""
+
+#: src/window/sidebar.cpp
+msgid "Sound & Notifications"
+msgstr ""
+
+#: src/window/sidebar.cpp
+msgid "System"
+msgstr ""
+
+#: src/window/sidebar.cpp
+msgid "Input Devices"
 msgstr ""

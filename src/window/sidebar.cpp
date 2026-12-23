@@ -130,12 +130,25 @@ private:
     bool m_pressed = false;
 };
 
-// The entries of the sidebar or of a search, by group, as a list view
-// lays them out: a gap sets each group apart, and the spacing runs between
-// entries.
+// The categories correspond to the existing groups in pagelist.cpp. Keep
+// headings outside the entry array so they cannot receive a selection.
+static std::string groupHeading(int group)
+{
+    switch (group) {
+    case 1: return tr("Connectivity & Battery");
+    case 2: return tr("Desktop");
+    case 3: return tr("Sound & Notifications");
+    case 4: return tr("System");
+    case 5: return tr("Input Devices");
+    default: return {};
+    }
+}
+
 class SidebarList : public View
 {
 public:
+    explicit SidebarList(bool showHeadings) : m_showHeadings(showHeadings) {}
+
     struct Entry
     {
         const PageInfo* page;
@@ -148,7 +161,20 @@ public:
             takeChild(children().front().get());
         m_entries = std::move(entries);
         m_items.clear();
+        m_headings.assign(m_entries.size(), nullptr);
         for (size_t i = 0; i < m_entries.size(); ++i) {
+            const int group = m_entries[i].rootPage->group;
+            if (m_showHeadings && (i == 0 || group != m_entries[i - 1].rootPage->group)) {
+                const auto title = groupHeading(group);
+                if (!title.empty()) {
+                    auto* heading = addChild<Label>(title);
+                    heading->setName("sidebar:group:" + std::to_string(group));
+                    heading->setColor(withAlpha(ColorId::Text, 0.72));
+                    heading->setWeight(600);
+                    heading->setWrap(true);
+                    m_headings[i] = heading;
+                }
+            }
             SidebarItem* item = addChild<SidebarItem>(*m_entries[i].page);
             item->setName(m_namePrefix + m_entries[i].page->id);
             item->onClicked = [this, i] {
@@ -187,15 +213,15 @@ public:
         return index >= 0 && index < int(m_items.size()) ? m_items[size_t(index)]->geometry() : RectF{};
     }
 
-    SizeF sizeHint() const override { return {0, measure(nullptr)}; }
-    double heightForWidth(double) const override { return measure(nullptr); }
+    SizeF sizeHint() const override { return {0, measure(metrics::sidebarWidth, false)}; }
+    double heightForWidth(double width) const override { return measure(width, false); }
 
     std::function<void(int index)> onClicked;
 
 protected:
     void layout() override
     {
-        measure(this);
+        measure(geometry().width, true);
         if (m_revealIn && m_current >= 0 && m_current < int(m_items.size())) {
             const RectF item = m_items[size_t(m_current)]->geometry();
             m_revealIn->ensureVisible({item.x, item.y, item.width, item.height + metrics::sidebarMargin});
@@ -204,10 +230,10 @@ protected:
     }
 
 private:
-    // The content height; places the children when given the list.
-    double measure(SidebarList* place) const
+    // The content height at the actual sidebar width (long translations may wrap).
+    double measure(double availableWidth, bool place) const
     {
-        const double width = geometry().width - 2 * metrics::sidebarMargin;
+        const double width = std::max(0.0, availableWidth - 2 * metrics::sidebarMargin);
         double y = 0;
         int group = 0;
         for (size_t i = 0; i < m_items.size(); ++i) {
@@ -222,6 +248,14 @@ private:
                 }
                 y += metrics::sidebarItemSpacing;
             }
+            if (auto* heading = m_headings[i]) {
+                const double headingWidth = std::max(0.0, width - 2 * metrics::sidebarItemPadding);
+                const double height = heading->heightForWidth(headingWidth);
+                if (place)
+                    heading->setGeometry({metrics::sidebarMargin + metrics::sidebarItemPadding, y,
+                                          headingWidth, height});
+                y += height + metrics::xs;
+            }
             if (place)
                 m_items[i]->setGeometry({metrics::sidebarMargin, y, width, metrics::sidebarItemHeight});
             y += metrics::sidebarItemHeight;
@@ -229,6 +263,8 @@ private:
         return y + metrics::sidebarMargin;
     }
 
+    const bool m_showHeadings;
+    std::vector<Label*> m_headings; // Non-null only at the first visible row of a category.
     std::string m_namePrefix;
     ScrollView* m_revealIn = nullptr;
     std::vector<Entry> m_entries;
@@ -249,7 +285,7 @@ Sidebar::Sidebar()
 
     m_listScroll = addChild<ScrollView>();
     m_listScroll->setName("sidebar:list");
-    m_list = m_listScroll->setContent<SidebarList>();
+    m_list = m_listScroll->setContent<SidebarList>(true);
     m_list->setNamePrefix("sidebar:");
     m_list->onClicked = [this](int index) {
         const auto& entry = m_list->entries()[size_t(index)];
@@ -258,7 +294,7 @@ Sidebar::Sidebar()
     };
     m_resultsScroll = addChild<ScrollView>();
     m_resultsScroll->setVisible(false);
-    m_resultsList = m_resultsScroll->setContent<SidebarList>();
+    m_resultsList = m_resultsScroll->setContent<SidebarList>(false);
     m_resultsList->setNamePrefix("result:");
     m_resultsList->onClicked = [this](int index) { openResult(index); };
     m_noResults = addChild<Label>(tr("No results"));

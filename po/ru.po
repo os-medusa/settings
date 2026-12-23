@@ -1017,7 +1017,7 @@ msgstr "Джинн-эффект"
 msgid "Minimized windows area"
 msgstr "Область свернутых окон"
 
-#: src/pages/dock/dockpage.cpp
+#: src/pages/dock/dockpage.cpp src/window/sidebar.cpp
 msgid "Desktop"
 msgstr "Рабочий стол"
 
@@ -3227,3 +3227,19 @@ msgstr "Разблокируйте сеанс перед включением HD
 #: src/pages/display/colorpanel.cpp
 msgid "The HDR output mode could not be committed"
 msgstr "Не удалось применить режим вывода HDR."
+
+#: src/window/sidebar.cpp
+msgid "Connectivity & Battery"
+msgstr "Связь и батарея"
+
+#: src/window/sidebar.cpp
+msgid "Sound & Notifications"
+msgstr "Звук и уведомления"
+
+#: src/window/sidebar.cpp
+msgid "System"
+msgstr "Система"
+
+#: src/window/sidebar.cpp
+msgid "Input Devices"
+msgstr "Устройства ввода"

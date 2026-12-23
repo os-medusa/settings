@@ -86,6 +86,27 @@ TEST(Foundation, SubPagesOpenUnderTheirSidebarPage)
     EXPECT_TRUE(driver.shows("sidebar:dock"));
 }
 
+TEST(Foundation, CategoryHeadingsLabelTheGroupsButAreNotSearchResults)
+{
+    Scenario scenario;
+    auto& driver = scenario.driver;
+    for (auto [index, title] : {std::pair{1, "Connectivity & Battery"}, {2, "Desktop"},
+                                {3, "Sound & Notifications"}, {4, "System"}, {5, "Input Devices"}}) {
+        const std::string name = "sidebar:group:" + std::to_string(index);
+        EXPECT_EQ(driver.findAll(name).size(), 1u);
+        EXPECT_EQ(driver.texts(name), std::vector<std::string>{title});
+    }
+    const auto group = driver.frame("sidebar:group:1");
+    EXPECT_LE(group.bottom(), driver.frame("sidebar:wlan").y);
+    driver.setKeyboardFocus(true);
+    driver.typeKey(key::letter('f'), ControlModifier);
+    driver.typeText("keyb");
+    EXPECT_TRUE(driver.shows("result:keyboard"));
+    EXPECT_FALSE(driver.shows("sidebar:group:1"));
+    driver.typeKey(key::Escape);
+    EXPECT_TRUE(driver.shows("sidebar:group:1"));
+}
+
 TEST(Foundation, SearchMatchesWordStarts)
 {
     Scenario scenario;
