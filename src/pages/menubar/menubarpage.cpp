@@ -53,6 +53,7 @@ public:
         m_sound = shell.boolValue("MenuBar/ShowSound", true);
         m_bluetooth = shell.boolValue("MenuBar/ShowBluetooth", false);
         m_background = shell.boolValue("MenuBar/ShowBackground", false);
+        m_gradient = shell.boolValue("MenuBar/BackgroundGradient", false);
         const std::string tone = shell.stringValue("MenuBar/BackgroundTone", "wallpaper");
         m_tone = tone == "light" ? 1 : tone == "dark" ? 2 : 0;
         m_opacity = int(std::clamp<int64_t>(shell.intValue("MenuBar/BackgroundOpacity", 60), 20, 100));
@@ -95,6 +96,15 @@ public:
         m_background = shown;
     }
 
+    bool backgroundGradient() const { return m_gradient; }
+    void setBackgroundGradient(bool enabled)
+    {
+        if (m_gradient != enabled) {
+            m_menuBar.send("setBackgroundGradient", enabled);
+            m_gradient = enabled;
+        }
+    }
+
     int toneIndex() const { return m_tone; }
     void setToneIndex(int index)
     {
@@ -132,6 +142,7 @@ private:
     bool m_sound = true;
     bool m_bluetooth = false;
     bool m_background = false;
+    bool m_gradient = false;
     int m_tone = 0;
     int m_opacity = 60;
     bool m_clockDate = true;
@@ -190,6 +201,11 @@ public:
         background->setName("menubar:background");
         background->control()->setName("menubar:backgroundSwitch");
         background->setChecked(m_settings.isBackgroundShown());
+        SwitchRow* gradient = appearance->addChild<SwitchRow>(tr("Fade to transparent at the bottom"));
+        gradient->control()->setName("menubar:gradientSwitch");
+        gradient->setChecked(m_settings.backgroundGradient());
+        gradient->setVisible(m_settings.isBackgroundShown());
+        gradient->onToggled = [this](bool enabled) { m_settings.setBackgroundGradient(enabled); };
         ComboRow* tone = appearance->addChild<ComboRow>(tr("Background tint"));
         tone->control()->setName("menubar:tint");
         tone->control()->setItems(std::vector<std::string>{tr("Match wallpaper"), tr("Light"), tr("Dark")});
@@ -209,10 +225,11 @@ public:
             m_settings.setBackgroundOpacity(int(std::lround(value)));
             opacity->setValue(m_settings.backgroundOpacity());
         };
-        background->onToggled = [this, opacity, tone](bool checked) {
+        background->onToggled = [this, opacity, tone, gradient](bool checked) {
             m_settings.setBackgroundShown(checked);
             opacity->setVisible(checked);
             tone->setVisible(checked);
+            gradient->setVisible(checked);
         };
 
         Section* controls = content()->addChild<Section>(tr("Menu Bar Controls"));

@@ -113,7 +113,7 @@ TEST(MenuBarPage, ClockSwitchesAndOpacitySliderCallTheShell)
     std::string tint;
     ServiceThread service("org.cutefish.MenuBar", [&](dbus::Connection& bus) {
         auto object = std::make_shared<dbus::Object>(&bus, "/MenuBar", "org.cutefish.MenuBar");
-        for (const std::string method : {"setClockDateShown", "setClockSecondsShown"})
+        for (const std::string method : {"setClockDateShown", "setClockSecondsShown", "setBackgroundGradient"})
             object->addMethod(method, [&, method](bool shown) {
                 std::lock_guard guard(mutex);
                 changes.emplace_back(method, shown);
@@ -147,8 +147,13 @@ TEST(MenuBarPage, ClockSwitchesAndOpacitySliderCallTheShell)
         driver.click("menubar:backgroundSwitch");
     EXPECT_FALSE(driver.shows("menubar:opacity"));
     EXPECT_FALSE(driver.shows("menubar:tint"));
+    EXPECT_FALSE(driver.shows("menubar:gradientSwitch"));
     driver.click("menubar:backgroundSwitch");
     ASSERT_TRUE(driver.shows("menubar:opacity"));
+    const auto* gradient = driver.find<Switch>("menubar:gradientSwitch");
+    ASSERT_NE(gradient, nullptr);
+    const bool newGradient = !gradient->isChecked();
+    ASSERT_TRUE(driver.click("menubar:gradientSwitch"));
     const auto* combo = driver.find<RowComboBox>("menubar:tint");
     ASSERT_NE(combo, nullptr);
     ASSERT_EQ(combo->count(), 3);
@@ -158,7 +163,7 @@ TEST(MenuBarPage, ClockSwitchesAndOpacitySliderCallTheShell)
     ASSERT_TRUE(driver.dragSlider("menubar:opacity", 0.4, 1.0));
     ASSERT_TRUE(TestDriver::waitFor([&] {
         std::lock_guard guard(mutex);
-        return opacity == 100 && tint == (target == 2 ? "dark" : "light") && changes.size() >= 2;
+        return opacity == 100 && tint == (target == 2 ? "dark" : "light") && changes.size() >= 3;
     }));
     // SliderRow settles 300 ms after the final drag; the thumb must stay at
     // the selected value rather than jumping to the initial one.
@@ -168,6 +173,6 @@ TEST(MenuBarPage, ClockSwitchesAndOpacitySliderCallTheShell)
     EXPECT_EQ(slider->value(), 100);
     std::lock_guard guard(mutex);
     const std::vector<std::pair<std::string, bool>> expected = {
-        {"setClockDateShown", newDate}, {"setClockSecondsShown", newSeconds}};
+        {"setClockDateShown", newDate}, {"setClockSecondsShown", newSeconds}, {"setBackgroundGradient", newGradient}};
     EXPECT_EQ(changes, expected);
 }
