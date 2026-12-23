@@ -54,7 +54,7 @@ public:
         m_bluetooth = shell.boolValue("MenuBar/ShowBluetooth", false);
         m_background = shell.boolValue("MenuBar/ShowBackground", false);
         m_gradient = shell.boolValue("MenuBar/BackgroundGradient", false);
-        const std::string tone = shell.stringValue("MenuBar/BackgroundTone", "wallpaper");
+        const std::string tone = shell.stringValue("MenuBar/BackgroundTone", "system");
         m_tone = tone == "light" ? 1 : tone == "dark" ? 2 : 0;
         m_opacity = int(std::clamp<int64_t>(shell.intValue("MenuBar/BackgroundOpacity", 60), 20, 100));
         m_clockDate = shell.boolValue("MenuBar/ShowClockDate", true);
@@ -108,7 +108,7 @@ public:
     int toneIndex() const { return m_tone; }
     void setToneIndex(int index)
     {
-        static constexpr const char* tones[] = {"wallpaper", "light", "dark"};
+        static constexpr const char* tones[] = {"system", "light", "dark"};
         if (index >= 0 && index < 3 && index != m_tone) {
             m_menuBar.send("setBackgroundTone", std::string(tones[index]));
             m_tone = index;
@@ -208,7 +208,7 @@ public:
         gradient->onToggled = [this](bool enabled) { m_settings.setBackgroundGradient(enabled); };
         ComboRow* tone = appearance->addChild<ComboRow>(tr("Background tint"));
         tone->control()->setName("menubar:tint");
-        tone->control()->setItems(std::vector<std::string>{tr("Match wallpaper"), tr("Light"), tr("Dark")});
+        tone->control()->setItems(std::vector<std::string>{tr("Follow system theme"), tr("Light"), tr("Dark")});
         tone->control()->setCurrentIndex(m_settings.toneIndex());
         tone->control()->onActivated = [this](int index) { m_settings.setToneIndex(index); };
         tone->setVisible(m_settings.isBackgroundShown());

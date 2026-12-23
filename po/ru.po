@@ -2988,8 +2988,8 @@ msgid "Background tint"
 msgstr "Оттенок фона"
 
 #: src/pages/menubar/menubarpage.cpp
-msgid "Match wallpaper"
-msgstr "В тон обоям"
+msgid "Follow system theme"
+msgstr "Системная тема"
 
 #: src/pages/menubar/menubarpage.cpp
 msgid "Fade to transparent at the bottom"

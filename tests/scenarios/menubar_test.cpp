@@ -165,6 +165,14 @@ TEST(MenuBarPage, ClockSwitchesAndOpacitySliderCallTheShell)
         std::lock_guard guard(mutex);
         return opacity == 100 && tint == (target == 2 ? "dark" : "light") && changes.size() >= 3;
     }));
+    ASSERT_TRUE(driver.click("menubar:tint"));
+    ASSERT_TRUE(driver.choosePopupItem(cutefish::i18n::tr("Follow system theme")));
+    EXPECT_EQ(combo->currentText(), cutefish::i18n::tr("Follow system theme"));
+    EXPECT_EQ(combo->currentIndex(), 0);
+    ASSERT_TRUE(TestDriver::waitFor([&] {
+        std::lock_guard guard(mutex);
+        return tint == "system";
+    }));
     // SliderRow settles 300 ms after the final drag; the thumb must stay at
     // the selected value rather than jumping to the initial one.
     TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(500));

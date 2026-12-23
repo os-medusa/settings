@@ -2882,7 +2882,7 @@ msgid "Background tint"
 msgstr ""
 
 #: src/pages/menubar/menubarpage.cpp
-msgid "Match wallpaper"
+msgid "Follow system theme"
 msgstr ""
 
 #: src/pages/menubar/menubarpage.cpp
