@@ -18,6 +18,7 @@
 #include "cutefish/display/night_light.h"
 #include "cutefish/display/screen.h"
 #include "displaymap.h"
+#include "colorpanel.h"
 #include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/cell_layout.h"
@@ -252,6 +253,7 @@ public:
         m_screenPage->setLayoutHints({.fillWidth = true});
         buildModes();
         buildArrangement();
+        m_colorPanel=m_screenPage->addChild<OutputColorPanel>();
 
         m_errorCard = content()->addChild<Card>();
         m_errorCard->setName("display:error");
@@ -521,6 +523,9 @@ private:
         m_screenName->setVisible(count == 1);
         m_screenTabs->setVisible(count > 1);
         const int row = currentRow();
+        const auto &colorState = m_layoutClient.state();
+        m_colorPanel->selectOutput(row>=0 && row<count ? model.id(row) : std::string(),colorState.instanceId,
+                                   colorState.topologyGeneration,colorState.appliedRevision,m_layoutClient.available());
         m_screenName->setText(count > 0 && !model.name(row).empty() ? model.name(row) : tr("Screen"));
         if (m_screen.busy())
             m_layoutError.clear();
@@ -672,6 +677,7 @@ private:
     RowComboBox* m_refreshRate;
     RowComboBox* m_scale;
     RowComboBox* m_rotation;
+    OutputColorPanel* m_colorPanel;
     Card* m_arrangement;
     SwitchRow* m_enabled;
     SwitchRow* m_primary;

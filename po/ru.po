@@ -3078,3 +3078,152 @@ msgstr "Программа импорта не вернула готовые о�
 #: src/pages/wallpaper/wallpaperpage.cpp
 msgid "Could not start the native HEIC importer."
 msgstr "Не удалось запустить программу импорта HEIC."
+
+#: src/pages/display/colorpanel.cpp
+msgid "High dynamic range (HDR)"
+msgstr "Расширенный динамический диапазон (HDR)"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Output encoding"
+msgstr "Кодирование выходного сигнала"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Scanout depth"
+msgstr "Разрядность буфера вывода"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR target peak luminance"
+msgstr "Целевая пиковая яркость HDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Effective SDR reference white"
+msgstr "Фактическая яркость белого SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR reference white (cd/m²)"
+msgstr "Опорная яркость белого SDR (кд/м²)"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Preview reference white"
+msgstr "Проверить яркость белого"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Reset display color"
+msgstr "Сбросить настройки цвета экрана"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Enter a reference white from 80 to 400 cd/m²."
+msgstr "Введите опорную яркость белого от 80 до 400 кд/м²."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is active."
+msgstr "HDR активен."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; SDR output is active."
+msgstr "HDR запрошен, но экран работает в SDR."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR change reverted; SDR output is active."
+msgstr "Настройки HDR отменены. Экран работает в SDR."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR could not be activated."
+msgstr "Не удалось включить HDR."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is not available on this output."
+msgstr "HDR недоступен для этого выхода."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is unavailable in the current configuration."
+msgstr "HDR недоступен в этой конфигурации."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR supported; SDR output is active."
+msgstr "HDR поддерживается. Сейчас экран работает в SDR."
+
+#: src/pages/display/colorpanel.cpp
+msgid "{n} bits per channel"
+msgstr "{n} бит на канал"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Not reported"
+msgstr "Нет данных"
+
+#: src/pages/display/colorpanel.cpp
+msgid "The display rejected the color change."
+msgstr "Не удалось применить настройки цвета экрана."
+
+#: src/pages/display/colorpanel.cpp
+msgid "A renderer with managed color and the Wayland color-management protocol is required"
+msgstr "Нужны рендерер с управлением цветом и протокол управления цветом Wayland."
+
+#: src/pages/display/colorpanel.cpp
+msgid "A committed native display configuration is required"
+msgstr "Сначала примените конфигурацию физического экрана."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Enable the selected display before changing its HDR transport"
+msgstr "Сначала включите выбранный экран."
+
+
+#: src/pages/display/colorpanel.cpp
+msgid "Unlock the desktop and wait for startup to finish before enabling HDR"
+msgstr "Перед включением HDR разблокируйте рабочий стол и дождитесь завершения запуска."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Wake the display before enabling HDR"
+msgstr "Перед включением HDR выведите экран из режима сна."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Turn off Night Light before enabling HDR"
+msgstr "Перед включением HDR отключите ночной свет."
+
+#: src/pages/display/colorpanel.cpp
+msgid "No verified HDR10 connector, plane, and renderer combination"
+msgstr "Нет подтверждения, что разъём, плоскость вывода и рендерер вместе поддерживают HDR10."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is unavailable on this backend"
+msgstr "В этом режиме вывода HDR недоступен."
+
+#: src/pages/display/colorpanel.cpp
+msgid "PQ/BT.2020 signaling and a 10-bit scanout framebuffer committed"
+msgstr "Включены сигнал PQ/BT.2020 и 10-битный буфер вывода."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR cloning requires independently rendered native outputs on one GPU"
+msgstr "Для дублирования с HDR нужны независимо отрисовываемые выходы одной видеокарты."
+
+#: src/pages/display/colorpanel.cpp
+msgid "A clone cannot drive independent native color pipelines"
+msgstr "В этом режиме дублирования цветом выходов нельзя управлять независимо."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is suspended while the session is locked"
+msgstr "HDR приостановлен, пока сеанс заблокирован."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is suspended while Night Light is active"
+msgstr "HDR приостановлен до отключения ночного света."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR is suspended while the display is powered down"
+msgstr "HDR приостановлен, пока экран выключен."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR10 transport is unavailable for this destination"
+msgstr "Этот выход не поддерживает передачу HDR10."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Wait for desktop startup to finish"
+msgstr "Дождитесь завершения запуска рабочего стола."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Unlock the session before enabling HDR"
+msgstr "Разблокируйте сеанс перед включением HDR."
+
+#: src/pages/display/colorpanel.cpp
+msgid "The HDR output mode could not be committed"
+msgstr "Не удалось применить режим вывода HDR."

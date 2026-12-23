@@ -46,6 +46,7 @@ set(SETTINGS_CORE_PAGE_SOURCES
     datetime/time.cpp
     datetime/timezonemap.cpp
     display/displaygeometry.cpp
+    display/outputcolor.cpp
     defaultapps/defaultapplications.cpp
     fingerprint/fingers.cpp
     icontheme/iconthemes.cpp
