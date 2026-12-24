@@ -45,6 +45,7 @@ set(SETTINGS_CORE_PAGE_SOURCES
     battery/timeformat.cpp
     datetime/time.cpp
     datetime/timezonemap.cpp
+    display/outputcolor.cpp
     defaultapps/defaultapplications.cpp
     fingerprint/fingers.cpp
     icontheme/iconthemes.cpp

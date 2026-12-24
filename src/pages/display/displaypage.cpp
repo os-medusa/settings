@@ -17,6 +17,7 @@
 #include "base/timer.h"
 #include "cutefish/display/night_light.h"
 #include "cutefish/display/screen.h"
+#include "colorpanel.h"
 #include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/cell_layout.h"
@@ -242,6 +243,7 @@ public:
         m_screenPage->setLayoutHints({.fillWidth = true});
         buildModes();
         buildArrangement();
+        m_colorPanel = m_screenPage->addChild<OutputColorPanel>();
 
         m_errorCard = content()->addChild<Card>();
         m_errorCard->setName("display:error");
@@ -260,6 +262,7 @@ public:
         m_temperatureTimer.setInterval(100ms);
         m_temperatureTimer.onTimeout = [this] { m_nightLight.setTemperature(m_pendingTemperature); };
 
+        m_subscriptions.push_back(m_colorClient.stateChanged.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_screen.stateChanged.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_screen.outputModel().rowsChanged.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_screen.outputModel().changed.connect([this] { updateScreens(); }));
@@ -426,6 +429,9 @@ private:
         m_screenName->setVisible(count == 1);
         m_screenTabs->setVisible(count > 1);
         const int row = currentRow();
+        const auto &colorState = m_colorClient.state();
+        m_colorPanel->selectOutput(row >= 0 && row < count ? model.id(row) : std::string(), colorState.instanceId,
+                                   colorState.topologyGeneration, colorState.appliedRevision, m_colorClient.available());
         m_screenName->setText(count > 0 && !model.name(row).empty() ? model.name(row) : tr("Screen"));
         m_screenPage->setEnabled(m_screen.available() && !m_screen.busy() && !m_screen.pendingConfirmation());
 
@@ -550,6 +556,8 @@ private:
     }
 
     Screen m_screen;
+    DisplayClient m_colorClient{"org.cutefish.DisplayConfig"};
+    OutputColorPanel* m_colorPanel;
     NightLight m_nightLight;
     Brightness m_brightness;
     base::Timer m_brightnessTimer;
