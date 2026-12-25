@@ -224,7 +224,8 @@ public:
     explicit DisplayPage(SettingsWindow& window)
         : Page(window, tr("Display"))
     {
-        m_screens = content()->addChild<ColumnLayout>();
+        m_screens = content()->addChild<Section>(tr("Screen"));
+        m_screens->setName("display:screen-section");
         m_screens->setSpacing(metrics::sectionLabelSpacing);
         m_screens->setLayoutHints({.fillWidth = true});
         m_mapCard = m_screens->addChild<Card>();
@@ -237,7 +238,7 @@ public:
             applyMapPosition(id, position);
         };
         // A single screen is named; several are picked between here.
-        m_screenName = m_screens->addChild<SectionLabel>();
+        m_screenName = m_screens->addChild<Footnote>();
         m_screenName->setName("display:name");
         m_screenTabs = m_screens->addChild<SegmentedControl>();
         m_screenTabs->setName("display:tabs");
@@ -249,7 +250,6 @@ public:
         m_screenPage->setLayoutHints({.fillWidth = true});
         buildModes();
         buildArrangement();
-        m_colorPanel = m_screenPage->addChild<OutputColorPanel>(&m_screen.client(), &settingsWindow().window());
 
         m_errorCard = content()->addChild<Card>();
         m_errorCard->setName("display:error");
@@ -257,6 +257,7 @@ public:
         m_error->setWrap(true);
         m_error->setLayoutHints({.fillWidth = true});
 
+        m_colorPanel = content()->addChild<OutputColorPanel>(&m_screen.client(), &settingsWindow().window());
         buildNightLight();
 
         m_brightnessTimer.setSingleShot(true);
@@ -446,9 +447,11 @@ private:
 
     void buildNightLight()
     {
-        m_nightCard = content()->addChild<Card>(Card::Style::List);
+        auto* host = m_colorPanel->nightLightHost();
+        m_nightCard = host->addChild<Card>(Card::Style::List);
         m_nightCard->setName("display:nightlight");
         m_nightSwitch = m_nightCard->addChild<SwitchRow>(tr("Night Light"));
+        host->addChild<Footnote>(tr("Night Light follows one schedule for the whole session."));
         m_nightSwitch->onToggled = [this](bool checked) { m_nightLight.setEnabled(checked); };
 
         m_temperature = m_nightCard->addChild<SliderRow>(tr("Color temperature"));
@@ -520,6 +523,7 @@ private:
         m_screenPage->setEnabled(m_screen.available() && !m_screen.busy() && !m_screen.pendingConfirmation()
                                  && m_screen.client().state().previewToken.empty());
 
+        m_colorPanel->setOutputControlsEnabled(m_screenPage->isEnabled());
         m_mapCard->setEnabled(m_screenPage->isEnabled() && m_screen.client().available());
         m_mapCard->setVisible(m_map->refresh(model, row));
 
@@ -633,6 +637,7 @@ private:
 
     void updateNightLight()
     {
+        m_colorPanel->setNightLightAvailable(m_nightLight.available());
         m_nightCard->setVisible(m_nightLight.available());
         m_nightCard->setEnabled(m_nightLight.loaded());
         m_nightSwitch->setChecked(m_nightLight.enabled());

@@ -6,6 +6,7 @@
 #include "cutefish/display/output_color.h"
 #include "cutefish/display/display_client.h"
 #include "widgets/card.h"
+#include "widgets/sections.h"
 
 namespace cutefish::ui {
 class Label;
@@ -19,11 +20,19 @@ class InfoRow;
 class TextFieldRow;
 class StandardButton;
 class SliderRow;
-class OutputColorPanel : public Card {
+class ListRow;
+class TrailingIcon;
+
+// Two visual sections share one preview owner. Night Light is session-wide:
+// DisplayPage supplies its controls and service independently of output color.
+class OutputColorPanel : public cutefish::ui::ColumnLayout {
 public:
     explicit OutputColorPanel(cutefish::display::DisplayClient* client = nullptr,
                               cutefish::ui::Window* dialogParent = nullptr);
     ~OutputColorPanel() override;
+    cutefish::ui::ColumnLayout* nightLightHost() const { return m_nightGroup; }
+    void setNightLightAvailable(bool available);
+    void setOutputControlsEnabled(bool enabled);
     void selectOutput(
         std::string id, std::string instance, uint64_t generation, uint64_t revision, bool available);
 
@@ -41,6 +50,11 @@ protected:
     void complete(bool success, const std::string &error);
 
 private:
+    void buildColorControls();
+    void buildDetails();
+    void buildComfortControls();
+    void setDetailsExpanded(bool expanded);
+    void updateSections();
     void refresh();
     void render();
     void preview(bool hdr, int white);
@@ -64,6 +78,13 @@ private:
     std::string m_selected, m_instance, m_error;
     uint64_t m_generation = 0, m_revision = 0, m_query = 0, m_selectionEpoch = 0;
     bool m_waiting = false;
+    bool m_dimFeedback = false;
+    Section *m_colorSection, *m_comfortSection;
+    Card *m_hdrCard, *m_calibration, *m_dimCard;
+    Footnote *m_feedback, *m_detailReason, *m_dimHelp, *m_dimReason;
+    cutefish::ui::ColumnLayout *m_profileGroup, *m_details, *m_dimGroup, *m_nightGroup;
+    ListRow *m_disclosure;
+    TrailingIcon *m_chevron;
     SwitchRow *m_hdr;
     InfoRow *m_encoding;
     InfoRow *m_configuredTransport;
@@ -74,7 +95,6 @@ private:
     InfoRow *m_icc;
     TextFieldRow *m_whiteRow;
     cutefish::ui::Label *m_status;
-    cutefish::ui::Label *m_reason;
     cutefish::ui::TextField *m_white;
     StandardButton *m_try;
     StandardButton *m_reset;
@@ -85,7 +105,5 @@ private:
     InfoRow *m_dimSaved;
     SliderRow *m_dimSlider;
     StandardButton *m_dimPreview;
-    cutefish::ui::Label *m_dimHelp;
-    cutefish::ui::Label *m_dimReason;
 };
 }

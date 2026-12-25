@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -18,9 +19,11 @@
 
 #include "base/dbus.h"
 #include "base/event_loop.h"
+#include "base/json.h"
 #include "cutefish/display/display_types.h"
 #include "scenario.h"
 #include "ui/keys.h"
+#include "ui/scroll_view.h"
 #include "ui/segmented_control.h"
 #include "ui/test_input.h"
 #include "widgets/rowcombobox.h"
@@ -55,10 +58,12 @@ class FakeServices
 public:
     enum class Layout { Single, Extended, Mirrored, Three };
 
-    explicit FakeServices(Layout layout = Layout::Single, bool reject = false)
+    enum class ColorApi { Absent, BuiltInOnly };
+
+    explicit FakeServices(Layout layout = Layout::Single, bool reject = false, ColorApi colorApi = ColorApi::Absent)
     {
         std::promise<void> ready;
-        m_thread = std::thread([this, &ready, layout, reject] { run(ready, layout, reject); });
+        m_thread = std::thread([this, &ready, layout, reject, colorApi] { run(ready, layout, reject, colorApi); });
         ready.get_future().get();
     }
 
@@ -72,6 +77,7 @@ public:
     // service instead.
     bool owned() const { return m_owned; }
     void unplugLast() { m_handle.post([this] { m_unplug(); }); }
+    void setNightAvailable(bool value) { m_handle.post([this, value] { m_setNightAvailable(value); }); }
     std::vector<std::vector<Request>> requests() const { return locked(m_requests); }
     std::vector<std::vector<Placement>> placements() const { return locked(m_placements); }
     std::vector<bool> previews() const { return locked(m_previews); }
@@ -87,7 +93,7 @@ private:
         return value;
     }
 
-    void run(std::promise<void>& ready, Layout layout, bool reject)
+    void run(std::promise<void>& ready, Layout layout, bool reject, ColorApi colorApi)
     {
         EventLoop loop;
         m_loop = &loop;
@@ -158,6 +164,21 @@ private:
                                    logicals, placements, previewToken,
                                    previewToken.empty() ? uint64_t(0) : uint64_t(deadline));
         });
+        // Older services have no color method at all. The newer fake advertises
+        // an SDR route with an optional HDR switch, ICC and dimming on eDP only.
+        if (colorApi == ColorApi::BuiltInOnly) {
+            display.addMethod("GetOutputColorState", [&] {
+                using V = base::json::Value;
+                auto builtin = V::object({{"id", "eDP-1"}, {"supported", true}, {"requested", false},
+                    {"active", false}, {"referenceWhite", 203}, {"configuredHdrTransport", false},
+                    {"crtcState", "enabled"}, {"presentationRoute", "sdr"}, {"iccSelectable", true},
+                    {"sdrIcc", V::object({{"configured", false}, {"active", false}, {"status", ""}})},
+                    {"softwareLuminance", V::object({{"selectable", true}, {"requestedPermille", 850},
+                        {"effectivePermille", 850}, {"confirmedPermille", 850}, {"reason", ""}})}});
+                return V::object({{"version", 1}, {"instance", "test"}, {"generation", std::to_string(generation)},
+                    {"revision", std::to_string(revision)}, {"outputs", V::Array{std::move(builtin)}}}).serialize();
+            });
+        }
         m_unplug = [&] {
             physical.pop_back();
             logicals.pop_back();
@@ -255,13 +276,18 @@ private:
         m_owned = bus->requestName("org.cutefish.DisplayConfig");
 
         bool enabled = false;
+        bool nightAvailable = true;
         dbus::Object nightLight(services.get(), "/org/cutefish/Services/NightLight", "org.cutefish.Services.NightLight");
         nightLight.addProperty("enabled", [&] { return enabled; });
         nightLight.addProperty("temperature", [] { return 0.5; });
         nightLight.addProperty("schedule", [this] { return locked(m_schedule); });
         nightLight.addProperty("customStart", [] { return int32_t(18 * 60); });
         nightLight.addProperty("customEnd", [] { return int32_t(6 * 60); });
-        nightLight.addProperty("available", [] { return true; });
+        nightLight.addProperty("available", [&] { return nightAvailable; });
+        m_setNightAvailable = [&](bool value) {
+            nightAvailable = value;
+            nightLight.emitSignal("availableChanged", value);
+        };
         nightLight.addProperty("sunset", [] { return int32_t(18 * 60 + 30); });
         nightLight.addProperty("sunrise", [] { return int32_t(6 * 60 + 15); });
         nightLight.addMethod("setEnabled", [&](bool value) {
@@ -302,6 +328,7 @@ private:
     EventLoop* m_loop = nullptr;
     LoopHandle m_handle;
     std::function<void()> m_unplug;
+    std::function<void(bool)> m_setNightAvailable;
     bool m_owned = false;
     mutable std::mutex m_mutex;
     std::vector<std::vector<Request>> m_requests;
@@ -411,6 +438,100 @@ TEST_F(DisplayPageTest, NightLightScheduleRows)
                             [](const std::string& text) { return text.find("30") != std::string::npos; }));
     choose("display:schedule", "Custom");
     ASSERT_TRUE(waitFor([this] { return driver().shows("display:from") && !driver().shows("display:sunset"); }));
+}
+
+TEST(DisplaySections, LegacyOutputAndSessionNightLightHaveIndependentAvailability)
+{
+    FakeServices services;
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:name") && driver.shows("display:nightlight"); }));
+    EXPECT_TRUE(driver.shows("display:screen-section"));
+    EXPECT_FALSE(driver.shows("display:color-section"));
+    EXPECT_FALSE(driver.shows("display:dim-group"));
+    EXPECT_TRUE(driver.shows("display:comfort-section"));
+    services.unplugLast();
+    ASSERT_TRUE(waitFor([&] { return !driver.shows("display:screen-section"); }));
+    EXPECT_TRUE(driver.shows("display:nightlight")); // Not tied to output count or color-service availability.
+    services.setNightAvailable(false);
+    ASSERT_TRUE(waitFor([&] { return !driver.shows("display:comfort-section"); }));
+    services.setNightAvailable(true);
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:comfort-section") && driver.shows("display:schedule"); }));
+}
+
+TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
+{
+    FakeServices services(FakeServices::Layout::Single, false, FakeServices::ColorApi::BuiltInOnly);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:dim-slider") && driver.shows("display:nightlight"); }));
+    const auto inSection = [&](const char* control, const char* section) {
+        for (auto* v = driver.find(control); v; v = v->parent())
+            if (v->name() == section)
+                return true;
+        return false;
+    };
+    EXPECT_TRUE(inSection("display:resolution", "display:screen-section"));
+    EXPECT_TRUE(inSection("display:brightness", "display:screen-section"));
+    EXPECT_TRUE(inSection("display:hdr-switch", "display:color-section"));
+    EXPECT_TRUE(inSection("display:icc-choose", "display:color-section"));
+    EXPECT_TRUE(inSection("display:dim-slider", "display:comfort-section"));
+    EXPECT_TRUE(inSection("display:schedule", "display:comfort-section"));
+    EXPECT_FALSE(driver.shows("display:configured-transport"));
+    EXPECT_FALSE(driver.shows("display:color-details"));
+
+    // Optional release captures from the real Settings window and the same
+    // isolated service fixture. No assumption of an actual connected panel.
+    const auto capture = [&](const char* section, const char* name) {
+        if (const char* dir = std::getenv("MEDUSA_SETTINGS_CAPTURE_DIR")) {
+            auto* page = driver.find<ScrollView>("page:display");
+            ASSERT_TRUE(page);
+            const auto start = driver.frame(section).y - driver.frame("page:display").y;
+            page->setScrollPosition({0, page->scrollPosition().y + start - SettingsWindow::headerHeight - 12});
+            driver.layout();
+            EXPECT_TRUE(driver.window().grab().savePng((std::filesystem::path(dir) / name).string()));
+        }
+    };
+    capture("display:screen-section", "screen.png");
+    capture("display:color-section", "color.png");
+    capture("display:comfort-section", "comfort.png");
+
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:color-toggle-details"));
+    ASSERT_TRUE(driver.click("display:color-toggle-details"));
+    EXPECT_TRUE(driver.shows("display:color-details"));
+    EXPECT_TRUE(driver.shows("display:configured-transport"));
+    ASSERT_TRUE(driver.click("display:color-toggle-details"));
+    EXPECT_FALSE(driver.shows("display:configured-transport"));
+    EXPECT_TRUE(services.requests().empty());
+
+    // At the minimum supported Settings width the disclosure remains reachable.
+    driver.window().resize({640, 500});
+    driver.layout();
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:color-toggle-details"));
+    ASSERT_TRUE(driver.click("display:color-toggle-details"));
+    EXPECT_TRUE(driver.shows("display:configured-transport"));
+}
+
+TEST(DisplaySections, SwitchingOutputDoesNotLeaveStaleColorOrDimmingControls)
+{
+    FakeServices services(FakeServices::Layout::Extended, false, FakeServices::ColorApi::BuiltInOnly);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-choose") && driver.shows("display:dim-slider"); }));
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 1));
+    ASSERT_TRUE(waitFor([&] { return !driver.shows("display:color-section") && !driver.shows("display:dim-group"); }));
+    EXPECT_TRUE(driver.shows("display:comfort-section"));
+    EXPECT_TRUE(driver.shows("display:nightlight"));
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 0));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-choose") && driver.shows("display:dim-slider"); }));
+    services.setNightAvailable(false);
+    ASSERT_TRUE(waitFor([&] { return !driver.shows("display:nightlight"); }));
+    EXPECT_TRUE(driver.shows("display:comfort-section"));
+    EXPECT_TRUE(driver.shows("display:dim-slider"));
+    EXPECT_TRUE(services.requests().empty());
 }
 
 namespace {

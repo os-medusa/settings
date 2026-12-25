@@ -3411,3 +3411,35 @@ msgstr "Нет подходящего независимого активног�
 #: src/pages/display/colorpanel.cpp (compositor diagnostic)
 msgid "Specify an output and software gain of 100–1000 permille"
 msgstr "Выберите дисплей и программный коэффициент от 100 до 1000 промилле"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Color and HDR"
+msgstr "Цвет и HDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Eye comfort"
+msgstr "Комфорт для глаз"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose profile…"
+msgstr "Выбрать профиль…"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Remove profile"
+msgstr "Убрать профиль"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Hide display details"
+msgstr "Скрыть подробности"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Display details and calibration"
+msgstr "Сведения об экране и калибровка"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Dims the image on the selected display without changing its backlight. 100% leaves it unchanged."
+msgstr "Затемняет изображение на выбранном экране, не меняя яркость подсветки. При 100% изображение не меняется."
+
+#: src/pages/display/displaypage.cpp
+msgid "Night Light follows one schedule for the whole session."
+msgstr "Расписание ночного света общее для всех экранов в сеансе."

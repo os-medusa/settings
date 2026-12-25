@@ -3305,3 +3305,35 @@ msgstr ""
 #: src/pages/display/colorpanel.cpp (compositor diagnostic)
 msgid "Specify an output and software gain of 100–1000 permille"
 msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Color and HDR"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Eye comfort"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose profile…"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Remove profile"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Hide display details"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Display details and calibration"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Dims the image on the selected display without changing its backlight. 100% leaves it unchanged."
+msgstr ""
+
+#: src/pages/display/displaypage.cpp
+msgid "Night Light follows one schedule for the whole session."
+msgstr ""

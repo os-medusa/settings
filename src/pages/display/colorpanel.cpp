@@ -9,6 +9,8 @@
 #include "ui/slider.h"
 #include "widgets/sliderrow.h"
 #include "ui/label.h"
+#include "ui/icon.h"
+#include "widgets/metrics.h"
 #include "ui/text_field.h"
 #include "widgets/listrow.h"
 #include "widgets/standardbutton.h"
@@ -31,73 +33,74 @@ OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Win
           "/org/cutefish/DisplayConfig1", "org.cutefish.DisplayConfig1")
 {
     setName("display:output-color");
-    m_hdr = addChild<SwitchRow>(tr("High dynamic range (HDR)"));
+    setSpacing(metrics::sectionSpacing);
+    setLayoutHints({.fillWidth = true});
+    buildColorControls();
+    buildDetails();
+    buildComfortControls();
+    if (m_client)
+        m_finished = m_client->operationFinished.connect([this](const auto& result) {
+            if (m_waiting)
+                complete(result.succeeded && !result.degraded, result.message);
+        });
+    m_colorChanged = m_service.onSignal("OutputColorChanged", [this](const auto &) { refresh(); });
+    updateSections();
+}
+
+void OutputColorPanel::buildColorControls()
+{
+    m_colorSection = addChild<Section>(tr("Color and HDR"));
+    m_colorSection->setName("display:color-section");
+    m_hdrCard = m_colorSection->addChild<Card>(Card::Style::List);
+    m_hdr = m_hdrCard->addChild<SwitchRow>(tr("High dynamic range (HDR)"));
     m_hdr->setName("display:hdr-switch");
-    m_status = addChild<Label>();
+    m_status = m_colorSection->addChild<Footnote>()->label();
     m_status->setName("display:hdr-status");
-    m_status->setWrap(true);
-    m_status->setLayoutHints({ .fillWidth = true });
-    m_reason = addChild<Label>();
-    m_reason->setName("display:hdr-reason");
-    m_reason->setWrap(true);
-    m_reason->setLayoutHints({ .fillWidth = true });
-    m_encoding = addChild<InfoRow>(tr("Output encoding"));
-    m_configuredTransport = addChild<InfoRow>(tr("Configured output transport"));
-    m_configuredTransport->setName("display:configured-transport");
-    m_bits = addChild<InfoRow>(tr("Scanout depth"));
-    m_peak = addChild<InfoRow>(tr("HDR target peak luminance"));
-    m_effectiveWhite = addChild<InfoRow>(tr("Effective SDR reference white"));
-    m_headroom = addChild<InfoRow>(tr("HDR target headroom"));
-    m_headroom->setName("display:hdr-headroom");
-    m_icc = addChild<InfoRow>(tr("SDR display profile"));
+    m_feedback = m_colorSection->addChild<Footnote>();
+    m_feedback->setColor(ColorId::Text);
+    m_feedback->label()->setName("display:hdr-reason");
+
+    m_profileGroup = m_colorSection->addChild<ColumnLayout>();
+    m_profileGroup->setLayoutHints({.fillWidth = true});
+    m_profileGroup->setSpacing(metrics::controlSpacing);
+    auto* profile = m_profileGroup->addChild<Card>(Card::Style::List);
+    m_icc = profile->addChild<InfoRow>(tr("SDR display profile"));
     m_icc->setName("display:sdr-icc");
-    m_chooseIcc = addChild<StandardButton>(tr("Choose SDR display profile…"));
+    m_chooseIcc = m_profileGroup->addChild<StandardButton>(tr("Choose profile…"));
     m_chooseIcc->setName("display:icc-choose");
-    m_clearIcc = addChild<StandardButton>(tr("Remove SDR display profile"));
+    m_clearIcc = m_profileGroup->addChild<StandardButton>(tr("Remove profile"));
     m_clearIcc->setName("display:icc-clear");
     m_chooseIcc->onClicked = [this] { chooseProfile(); };
     m_clearIcc->onClicked = [this] { clearProfile(); };
-    m_whiteRow = addChild<TextFieldRow>(tr("SDR reference white (cd/m²)"), 80);
-    m_white = m_whiteRow->field();
-    m_white->setMaximumLength(3);
-    m_white->setName("display:hdr-white");
-    m_try = addChild<StandardButton>(tr("Preview reference white"));
-    m_try->setName("display:hdr-preview-white");
-    m_reset = addChild<StandardButton>(tr("Reset HDR settings"));
-    m_reset->setName("display:hdr-reset");
-    m_dimRequested = addChild<InfoRow>(tr("Requested rendering gain"));
-    m_dimRequested->setName("display:dim-requested");
-    m_dimApplied = addChild<InfoRow>(tr("Applied rendering gain"));
-    m_dimApplied->setName("display:dim-effective");
-    m_dimSaved = addChild<InfoRow>(tr("Saved rendering gain"));
-    m_dimSaved->setName("display:dim-saved");
-    m_dimSlider = addChild<SliderRow>(tr("Software dimming"));
-    m_dimSlider->setName("display:dim-slider");
-    m_dimSlider->setRange(100, 1000);
-    m_dimSlider->setStepSize(1);
-    m_dimSlider->setCaptions(gainText(100), gainText(1000));
-    m_dimSlider->slider()->setValueToolTip([](double value) { return gainText(int(std::lround(value))); });
-    m_dimPreview = addChild<StandardButton>(tr("Preview software dimming"));
-    m_dimPreview->setName("display:dim-preview");
-    m_dimSlider->onMoved = [this](double value) {
-        if (!canEditDim())
-            return;
-        m_dimDraft = std::clamp(int(std::lround(value)), 100, 1000);
-        // Local draft only. No D-Bus calls while dragging or using arrow keys.
-        m_dimSlider->setValue(m_dimDraft);
-        m_dimPreview->setEnabled(m_dimDraft != m_softwareLuminance->requestedPermille);
-    };
-    m_dimPreview->onClicked = [this] { previewDim(); };
-    m_dimHelp = addChild<Label>(tr("Software dimming changes rendered light, not the physical backlight. 100% is neutral."));
-    m_dimHelp->setWrap(true);
-    m_dimHelp->setLayoutHints({.fillWidth = true});
-    m_dimReason = addChild<Label>();
-    m_dimReason->setWrap(true);
-    m_dimReason->setLayoutHints({.fillWidth = true});
     m_hdr->onToggled = [this](bool enabled) {
         if (m_state)
             preview(enabled, m_state->white);
     };
+}
+
+void OutputColorPanel::buildDetails()
+{
+    auto* toggleCard = m_colorSection->addChild<Card>(Card::Style::List);
+    m_disclosure = toggleCard->addChild<ListRow>();
+    m_disclosure->setName("display:color-toggle-details");
+    m_chevron = m_disclosure->addContent<TrailingIcon>("chevron-down", 16);
+    m_chevron->icon()->setOpacity(0.6);
+    m_details = m_colorSection->addChild<ColumnLayout>();
+    m_details->setName("display:color-details");
+    m_details->setLayoutHints({.fillWidth = true});
+    m_details->setSpacing(metrics::controlSpacing);
+    m_disclosure->onClicked = [this] { setDetailsExpanded(!m_details->isVisible()); };
+    setDetailsExpanded(false);
+
+    m_calibration = m_details->addChild<Card>(Card::Style::List);
+    m_whiteRow = m_calibration->addChild<TextFieldRow>(tr("SDR reference white (cd/m²)"), 80);
+    m_white = m_whiteRow->field();
+    m_white->setMaximumLength(3);
+    m_white->setName("display:hdr-white");
+    m_try = m_details->addChild<StandardButton>(tr("Preview reference white"));
+    m_try->setName("display:hdr-preview-white");
+    m_reset = m_details->addChild<StandardButton>(tr("Reset HDR settings"));
+    m_reset->setName("display:hdr-reset");
     m_try->onClicked = [this] {
         if (!m_state)
             return;
@@ -105,6 +108,7 @@ OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Win
         const auto &s = m_white->text();
         auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
         if (ec != std::errc() || end != s.data() + s.size() || v < 80 || v > 400) {
+            m_dimFeedback = false;
             m_error = tr("Enter a reference white from 80 to 400 cd/m².");
             render();
             return;
@@ -112,14 +116,94 @@ OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Win
         preview(m_state->requested, v);
     };
     m_reset->onClicked = [this] { preview(false, 203); };
-    if (m_client)
-        m_finished = m_client->operationFinished.connect([this](const auto& result) {
-            if (m_waiting)
-                complete(result.succeeded && !result.degraded, result.message);
-        });
-    m_colorChanged = m_service.onSignal("OutputColorChanged", [this](const auto &) { refresh(); });
-    setVisible(false);
+
+    auto* values = m_details->addChild<Card>(Card::Style::List);
+    m_encoding = values->addChild<InfoRow>(tr("Output encoding"));
+    m_configuredTransport = values->addChild<InfoRow>(tr("Configured output transport"));
+    m_configuredTransport->setName("display:configured-transport");
+    m_bits = values->addChild<InfoRow>(tr("Scanout depth"));
+    m_peak = values->addChild<InfoRow>(tr("HDR target peak luminance"));
+    m_effectiveWhite = values->addChild<InfoRow>(tr("Effective SDR reference white"));
+    m_headroom = values->addChild<InfoRow>(tr("HDR target headroom"));
+    m_headroom->setName("display:hdr-headroom");
+    m_dimRequested = values->addChild<InfoRow>(tr("Requested rendering gain"));
+    m_dimRequested->setName("display:dim-requested");
+    m_dimApplied = values->addChild<InfoRow>(tr("Applied rendering gain"));
+    m_dimApplied->setName("display:dim-effective");
+    m_dimSaved = values->addChild<InfoRow>(tr("Saved rendering gain"));
+    m_dimSaved->setName("display:dim-saved");
+    m_detailReason = m_details->addChild<Footnote>();
 }
+
+void OutputColorPanel::setDetailsExpanded(bool expanded)
+{
+    m_details->setVisible(expanded);
+    m_disclosure->setText(expanded ? tr("Hide display details") : tr("Display details and calibration"));
+    m_chevron->icon()->setIconName(expanded ? "chevron-up" : "chevron-down");
+}
+
+void OutputColorPanel::buildComfortControls()
+{
+    m_comfortSection = addChild<Section>(tr("Eye comfort"));
+    m_comfortSection->setName("display:comfort-section");
+    m_dimGroup = m_comfortSection->addChild<ColumnLayout>();
+    m_dimGroup->setName("display:dim-group");
+    m_dimGroup->setLayoutHints({.fillWidth = true});
+    m_dimGroup->setSpacing(metrics::sectionLabelSpacing);
+    m_dimCard = m_dimGroup->addChild<Card>(Card::Style::List);
+    m_dimSlider = m_dimCard->addChild<SliderRow>(tr("Software dimming"));
+    m_dimSlider->setName("display:dim-slider");
+    m_dimSlider->setRange(100, 1000);
+    m_dimSlider->setStepSize(1);
+    m_dimSlider->setCaptions(gainText(100), gainText(1000));
+    m_dimSlider->slider()->setValueToolTip([](double value) { return gainText(int(std::lround(value))); });
+    m_dimPreview = m_dimGroup->addChild<StandardButton>(tr("Preview software dimming"));
+    m_dimPreview->setName("display:dim-preview");
+    m_dimSlider->onMoved = [this](double value) {
+        if (!canEditDim())
+            return;
+        m_dimDraft = std::clamp(int(std::lround(value)), 100, 1000);
+        // Local draft only. No D-Bus calls while dragging or using arrow keys.
+        m_dimSlider->setValue(m_dimDraft);
+        const bool dirty = m_dimDraft != m_softwareLuminance->requestedPermille;
+        m_dimPreview->setVisible(dirty);
+        m_dimPreview->setEnabled(dirty);
+    };
+    m_dimPreview->onClicked = [this] { previewDim(); };
+    m_dimHelp = m_dimGroup->addChild<Footnote>(tr(
+        "Dims the image on the selected display without changing its backlight. 100% leaves it unchanged."));
+    m_dimReason = m_dimGroup->addChild<Footnote>();
+    m_dimReason->setName("display:dim-feedback");
+    m_dimGroup->setVisible(false);
+
+    m_nightGroup = m_comfortSection->addChild<ColumnLayout>();
+    m_nightGroup->setLayoutHints({.fillWidth = true});
+    m_nightGroup->setSpacing(metrics::sectionLabelSpacing);
+    m_nightGroup->setVisible(false);
+}
+
+void OutputColorPanel::setNightLightAvailable(bool available)
+{
+    m_nightGroup->setVisible(available);
+    updateSections();
+}
+
+void OutputColorPanel::setOutputControlsEnabled(bool enabled)
+{
+    m_colorSection->setEnabled(enabled);
+    m_dimGroup->setEnabled(enabled);
+    // The session's Night Light card still follows its own service.
+}
+
+void OutputColorPanel::updateSections()
+{
+    m_colorSection->setVisible(m_state.has_value());
+    if (!m_state)
+        m_dimGroup->setVisible(false);
+    m_comfortSection->setVisible(m_dimGroup->isVisible() || m_nightGroup->isVisible());
+    setVisible(m_colorSection->isVisible() || m_comfortSection->isVisible());
+}
+
 OutputColorPanel::~OutputColorPanel() = default;
 
 void OutputColorPanel::selectOutput(
@@ -149,7 +233,8 @@ void OutputColorPanel::selectOutput(
         m_presentation.reset();
         m_softwareLuminance.reset();
         m_dimDraft = 1000;
-        setVisible(false);
+        setDetailsExpanded(false);
+        updateSections();
     }
     if (!m_selected.empty())
         refresh();
@@ -205,7 +290,7 @@ void OutputColorPanel::presentSnapshot(std::optional<cutefish::display::OutputCo
     m_softwareLuminance = std::move(dim);
     m_presentation = snapshot ? std::move(snapshot->presentation) : std::nullopt;
     m_state = std::move(state);
-    setVisible(m_state.has_value());
+    updateSections();
     if (updateWhite)
         m_white->setText(std::to_string(m_state->white));
     render();
@@ -233,6 +318,7 @@ void OutputColorPanel::render()
     const bool hdrPresented = s.active && (!m_presentation || m_presentation->route == OutputPresentationRoute::HdrPq);
     // Switch shows the requested state; the separate status describes real presentation.
     m_hdr->setChecked(s.requested);
+    m_hdrCard->setVisible(s.supported || s.requested);
     m_hdr->setVisible(s.supported || s.requested);
     const bool blocked = s.status == "off" && !s.reason.empty();
     m_hdr->setEnabled(routeAvailable && !m_waiting && ((s.supported && !blocked) || s.requested));
@@ -259,8 +345,15 @@ void OutputColorPanel::render()
         }
     }
     m_status->setText(status);
-    m_reason->setText(!m_error.empty() ? tr(m_error.c_str()) : s.reason.empty() ? "" : tr(s.reason.c_str()));
-    m_reason->setVisible(!m_reason->text().empty());
+    // Failures from a user action remain visible even with the disclosure closed.
+    // A steady-state backend explanation belongs with the transport details.
+    const std::string reason = s.reason.empty() ? "" : tr(s.reason.c_str());
+    const std::string feedback = !m_dimFeedback && !m_error.empty() ? tr(m_error.c_str())
+                               : s.status == "failed" || s.status == "reverted" ? reason : "";
+    m_feedback->setText(feedback);
+    m_feedback->setVisible(!feedback.empty());
+    m_detailReason->setText(reason);
+    m_detailReason->setVisible(!reason.empty() && reason != feedback);
     std::string encoding = s.encoding;
     std::string configured;
     if (m_presentation) {
@@ -310,10 +403,12 @@ void OutputColorPanel::render()
         profile = tr("Not configured");
     m_icc->setValue(profile);
     const bool iccSelectable = sdrPresented && s.iccSelectable;
+    m_profileGroup->setVisible(!profile.empty() || iccSelectable);
     m_chooseIcc->setVisible(iccSelectable);
     m_chooseIcc->setEnabled(iccSelectable && !m_waiting);
     m_clearIcc->setVisible(iccSelectable && s.sdrIcc && s.sdrIcc->configured);
     m_clearIcc->setEnabled(iccSelectable && !m_waiting);
+    m_calibration->setVisible(s.supported);
     m_whiteRow->setVisible(s.supported);
     m_try->setVisible(s.supported);
     m_reset->setVisible(s.supported || s.requested || s.white != 203);
@@ -332,16 +427,21 @@ void OutputColorPanel::render()
     const bool dimEditor = routeAvailable && dim && dim->selectable && dim->effectivePermille;
     m_dimSlider->setVisible(dimEditor);
     m_dimSlider->setSliderEnabled(canEditDim());
-    m_dimPreview->setVisible(dimEditor);
+    m_dimPreview->setVisible(dimEditor && m_dimDraft != dim->requestedPermille);
     m_dimPreview->setEnabled(canEditDim() && m_dimDraft != dim->requestedPermille);
+    m_dimCard->setVisible(dimEditor);
     m_dimHelp->setVisible(dimEditor);
-    m_dimReason->setText(showDim && !dimEditor ? tr(dim->reason.c_str()) : "");
-    m_dimReason->setVisible(!m_dimReason->text().empty());
+    m_dimReason->setText(m_dimFeedback && !m_error.empty() ? tr(m_error.c_str())
+                        : showDim && !dimEditor ? tr(dim->reason.c_str()) : "");
+    m_dimReason->setVisible(!m_dimReason->label()->text().empty());
+    m_dimGroup->setVisible(dimEditor || m_dimReason->isVisible());
+    updateSections();
 }
 void OutputColorPanel::preview(bool hdr, int white)
 {
     if (!canEditTransport() || m_waiting)
         return;
+    m_dimFeedback = false;
     m_error.clear();
     m_waiting = true;
     render();
@@ -381,6 +481,7 @@ void OutputColorPanel::chooseProfile()
 
 void OutputColorPanel::previewIccFile(const cutefish::display::OutputColorState& expected, const std::string& path)
 {
+    m_dimFeedback = false;
     if (!matchesIccSelection(expected)) {
         m_error = tr("Display configuration changed. Try again.");
         render();
@@ -404,6 +505,7 @@ void OutputColorPanel::clearProfile()
 {
     if (!m_state || !matchesIccSelection(*m_state) || !m_state->sdrIcc || !m_state->sdrIcc->configured)
         return;
+    m_dimFeedback = false;
     m_error.clear();
     m_waiting = true;
     render();
@@ -427,6 +529,7 @@ void OutputColorPanel::previewDim()
     if (!canEditDim() || m_dimDraft == m_softwareLuminance->requestedPermille)
         return;
     const cutefish::display::OutputColorSnapshot snapshot{*m_state, m_presentation, m_softwareLuminance};
+    m_dimFeedback = true;
     m_error.clear();
     m_waiting = true;
     render();

@@ -93,11 +93,18 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     EXPECT_EQ(field->text(), "260");
     EXPECT_EQ(status->text(), "HDR is active.");
     TestInput::setKeyboardFocus(window, true);
+    auto* disclosure = findView<settings::ListRow>(panel, "display:color-toggle-details");
+    auto* details = findView(panel, "display:color-details");
+    ASSERT_TRUE(disclosure && details);
+    EXPECT_FALSE(details->isVisible());
+    disclosure->setFocus();
+    TestInput::typeKey(window, key::Return);
+    ASSERT_TRUE(details->isVisible());
     field->setText("401");
     button->setFocus();
     TestInput::typeKey(window, key::Return);
     EXPECT_EQ(panel->attempts, 0);
-    EXPECT_TRUE(reason->isVisible());
+    EXPECT_TRUE(reason->parent()->isVisible());
     field->setText("320");
     button->setFocus();
     TestInput::typeKey(window, key::Return);
@@ -119,6 +126,9 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     state.status = "unsupported";
     panel->present(state);
     EXPECT_FALSE(button->isEnabled());
+    disclosure->setFocus();
+    TestInput::typeKey(window, key::Space);
+    EXPECT_FALSE(details->isVisible());
     EXPECT_EQ(status->text(), "HDR is not available on this output.");
     panel->present({});
     EXPECT_FALSE(panel->isVisible());
@@ -274,8 +284,13 @@ TEST(DisplayColorPanel, SoftwareDimIsAnExplicitSelectedOutputDraftNotAContinuous
     EXPECT_TRUE(effective->isVisible());
     EXPECT_TRUE(saved->isVisible());
     EXPECT_FALSE(preview->isEnabled());
+    EXPECT_FALSE(preview->isVisible()); // The action appears only for a changed local draft.
     ASSERT_TRUE(slider->onMoved);
     slider->onMoved(700);
+    slider->onMoved(640);
+    EXPECT_TRUE(preview->isVisible());
+    slider->onMoved(1000);
+    EXPECT_FALSE(preview->isVisible());
     slider->onMoved(640);
     EXPECT_EQ(panel.dimAttempts,0); // Moving never sends a preview.
     EXPECT_TRUE(preview->isEnabled());
@@ -284,7 +299,13 @@ TEST(DisplayColorPanel, SoftwareDimIsAnExplicitSelectedOutputDraftNotAContinuous
     EXPECT_EQ(panel.output,"A");
     EXPECT_EQ(panel.gainPermille,640);
     EXPECT_FALSE(preview->isEnabled());
+    panel.complete(false,"Rejected");
+    auto* feedback = findView<settings::Footnote>(&panel, "display:dim-feedback");
+    ASSERT_TRUE(feedback);
+    EXPECT_TRUE(feedback->isVisible());
+    EXPECT_EQ(feedback->label()->text(), "Rejected");
     panel.complete(true,"");
+    EXPECT_FALSE(feedback->isVisible());
 
     s.color.id = "B";
     panel.presentSnapshot(s);
@@ -311,4 +332,69 @@ TEST(DisplayColorPanel, SoftwareDimIsAnExplicitSelectedOutputDraftNotAContinuous
     EXPECT_FALSE(slider->isVisible());
     preview->onClicked();
     EXPECT_EQ(panel.dimAttempts,1);
+}
+
+TEST(DisplayColorPanel, GroupsControlsByScopeAndCollapsesDetailsAtNarrowWidths)
+{
+    using namespace cutefish::display;
+    Window window;
+    auto owned = std::make_unique<TestPanel>();
+    auto* panel = owned.get();
+    window.setContentView(std::move(owned));
+    window.resize({380, 720});
+    window.show();
+
+    auto* color = findView(panel, "display:color-section");
+    const auto* comfort = findView(panel, "display:comfort-section");
+    auto* details = findView(panel, "display:color-details");
+    auto* disclosure = findView<settings::ListRow>(panel, "display:color-toggle-details");
+    auto* dim = findView(panel, "display:dim-group");
+    ASSERT_TRUE(color && comfort && details && disclosure && dim);
+    EXPECT_FALSE(color->isVisible());
+    EXPECT_FALSE(comfort->isVisible());
+    panel->setNightLightAvailable(true);
+    EXPECT_TRUE(panel->isVisible());
+    EXPECT_TRUE(comfort->isVisible());
+    EXPECT_FALSE(color->isVisible());
+    EXPECT_FALSE(dim->isVisible());
+
+    OutputColorSnapshot snap;
+    snap.color.id = "DP-QA";
+    snap.color.supported = snap.color.iccSelectable = true;
+    snap.color.encoding = "sRGB";
+    snap.presentation = OutputPresentationState{false, CrtcPresentationState::Enabled,
+                                                OutputPresentationRoute::Sdr};
+    snap.softwareLuminance = SoftwareLuminanceState{true, 850, 850, 850, ""};
+    panel->presentSnapshot(snap);
+    ASSERT_TRUE(color->isVisible());
+    ASSERT_TRUE(dim->isVisible());
+    EXPECT_FALSE(details->isVisible());
+    auto* choose = findView(color, "display:icc-choose");
+    ASSERT_TRUE(choose && choose->isVisible());
+    EXPECT_TRUE(findView(dim, "display:dim-slider"));
+    EXPECT_TRUE(findView(details, "display:configured-transport"));
+    EXPECT_TRUE(findView(details, "display:dim-saved"));
+    EXPECT_TRUE(findView(details, "display:hdr-white"));
+    panel->setOutputControlsEnabled(false);
+    EXPECT_FALSE(choose->isEnabled());
+    EXPECT_FALSE(dim->isEnabled());
+    EXPECT_TRUE(panel->nightLightHost()->isEnabled());
+    panel->setOutputControlsEnabled(true);
+
+    auto image = window.grab(1000000000);
+    ASSERT_FALSE(image.isNull());
+    const auto toggleRect = settings::testing::windowRect(window, "display:color-toggle-details");
+    const auto dimRect = settings::testing::windowRect(window, "display:dim-slider");
+    EXPECT_GT(toggleRect.height, 0);
+    EXPECT_GT(dimRect.y, toggleRect.y + toggleRect.height);
+    EXPECT_LE(toggleRect.x + toggleRect.width, 381);
+    if (const char* png = std::getenv("MEDUSA_DISPLAY_COMPACT_PNG"))
+        ASSERT_TRUE(image.savePng(png));
+
+    panel->presentSnapshot(std::nullopt);
+    EXPECT_FALSE(color->isVisible());
+    EXPECT_FALSE(dim->isVisible());
+    EXPECT_TRUE(comfort->isVisible());
+    panel->setNightLightAvailable(false);
+    EXPECT_FALSE(panel->isVisible());
 }
