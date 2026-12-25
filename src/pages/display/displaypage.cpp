@@ -19,6 +19,7 @@
 #include "cutefish/display/screen.h"
 #include "brightnessstate.h"
 #include "displaymap.h"
+#include "displayconfirmation.h"
 #include "colorpanel.h"
 #include "ui/dialog_window.h"
 #include "ui/label.h"
@@ -223,7 +224,7 @@ class DisplayPage : public Page
 {
 public:
     explicit DisplayPage(SettingsWindow& window)
-        : Page(window, tr("Display"))
+        : Page(window, tr("Display")), m_confirmation(m_screen, window.window())
     {
         m_screens = content()->addChild<Section>(tr("Screen"));
         m_screens->setName("display:screen-section");
@@ -259,6 +260,9 @@ public:
         m_error->setLayoutHints({.fillWidth = true});
 
         m_colorPanel = content()->addChild<OutputColorPanel>(&m_screen.client(), &settingsWindow().window());
+        m_colorPanel->onOpenHdr = [this] {
+            settingsWindow().pushPage("displayhdr");
+        };
         buildNightLight();
 
         m_brightnessTimer.setSingleShot(true);
@@ -538,22 +542,39 @@ private:
     {
         OutputModel& model = outputs();
         const int count = model.count();
-        std::vector<std::string> names;
+        std::vector<std::string> names, ids;
+        const auto &colorState = m_screen.client().state();
+        std::string selected;
+        const int current = m_screenTabs->currentIndex();
+        if (current >= 0 && current < int(m_tabIds.size()))
+            selected = m_tabIds[current];
+        else if (const auto& saved = settingsWindow().displaySelection(); saved
+                 && saved->instance == colorState.instanceId
+                 && saved->generation == colorState.topologyGeneration)
+            selected = saved->id;
         for (int row = 0; row < count; ++row) {
             const auto name = model.name(row).empty() ? tr("Screen") : model.name(row);
             names.push_back(count > 1 ? std::to_string(row + 1) + " · " + name : name);
+            ids.push_back(model.id(row));
         }
-        if (names != m_tabNames) {
+        if (names != m_tabNames || ids != m_tabIds) {
             m_tabNames = names;
-            const int current = m_screenTabs->currentIndex();
+            m_tabIds = ids;
+            const auto saved = std::find(ids.begin(), ids.end(), selected);
             m_screenTabs->setItems(names);
-            m_screenTabs->setCurrentIndex(std::min(std::max(current, 0), std::max(count - 1, 0)));
+            m_screenTabs->setCurrentIndex(saved == ids.end() ? 0 : int(saved - ids.begin()));
         }
         m_screens->setVisible(count > 0);
         m_screenName->setVisible(count == 1);
         m_screenTabs->setVisible(count > 1);
         const int row = currentRow();
-        const auto &colorState = m_screen.client().state();
+        if (m_screen.client().available()) {
+            if (row >= 0 && row < count)
+                settingsWindow().setDisplaySelection(SettingsWindow::DisplayTarget{
+                    model.id(row), colorState.instanceId, colorState.topologyGeneration});
+            else
+                settingsWindow().setDisplaySelection(std::nullopt);
+        }
         m_colorPanel->selectOutput(row>=0 && row<count ? model.id(row) : std::string(),colorState.instanceId,
                                    colorState.topologyGeneration,colorState.appliedRevision,m_screen.client().available());
         m_screenName->setText(count > 0 && !model.name(row).empty() ? model.name(row) : tr("Screen"));
@@ -622,7 +643,7 @@ private:
         const auto error = m_layoutError.empty() ? m_screen.error() : m_layoutError;
         m_errorCard->setVisible(m_screen.loaded() && (!m_screen.available() || !error.empty()));
         m_error->setText(m_screen.available() ? error : tr("Display configuration is unavailable in this session."));
-        updateConfirmation();
+        m_confirmation.update();
     }
 
     void updateBrightness()
@@ -642,36 +663,6 @@ private:
             return;
         shown = items;
         box->setItems(items);
-    }
-
-    // The compositor reverts the previewed mode on its own deadline; the
-    // dialog only relays it and goes away with the preview.
-    void updateConfirmation()
-    {
-        if (!m_screen.pendingConfirmation()) {
-            m_confirmation.reset();
-            return;
-        }
-        const int seconds = m_screen.confirmationSeconds();
-        std::string text = trn("The previous settings come back in {n} second.",
-                                     "The previous settings come back in {n} seconds.", seconds);
-        if (!m_screen.error().empty())
-            text = m_screen.error() + "\n" + text;
-        if (m_confirmation && m_confirmation->window()) {
-            m_confirmation->setText(text);
-            return;
-        }
-        // A color confirmation has a tracked persistence result. While that
-        // operation is running, do not recreate a window just closed by Keep.
-        if (m_screen.busy() || (m_confirmation && !m_screen.client().ownsResultPreview()))
-            return;
-        m_confirmation = std::make_unique<ConfirmDialog>(&settingsWindow().window(),
-                                                         tr("Keep these display settings?"), text);
-        m_confirmation->setCancelText(tr("Revert"));
-        m_confirmation->setConfirmText(tr("Keep"));
-        m_confirmation->onAccepted = [this] { m_screen.keep(); };
-        m_confirmation->onRejected = [this] { m_screen.revert(); };
-        m_confirmation->show();
     }
 
     void updateNightLight()
@@ -711,7 +702,7 @@ private:
     base::Timer m_brightnessTimer;
     base::Timer m_temperatureTimer;
     double m_pendingTemperature = 0;
-    std::vector<std::string> m_tabNames;
+    std::vector<std::string> m_tabNames, m_tabIds;
     ColumnLayout* m_screens;
     Card* m_mapCard;
     DisplayMap* m_map;
@@ -748,7 +739,7 @@ private:
     TimeComboBox* m_from;
     ListRow* m_toRow;
     TimeComboBox* m_to;
-    std::unique_ptr<ConfirmDialog> m_confirmation;
+    DisplayConfirmation m_confirmation;
     std::map<RowComboBox*, std::vector<std::string>> m_items;
     std::vector<base::Subscription> m_subscriptions;
 };

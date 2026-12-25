@@ -23,6 +23,8 @@ class Page : public cutefish::ui::ScrollView
 public:
     Page(SettingsWindow& window, std::string title);
     ~Page() override;
+    // Called before replacing an active page; its destruction is deferred.
+    virtual void aboutToLeave() {}
 
     const std::string& title() const { return m_title; }
     SettingsWindow& settingsWindow() const { return m_settingsWindow; }

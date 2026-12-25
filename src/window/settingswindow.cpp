@@ -368,7 +368,7 @@ void SettingsWindow::navigate(const std::string& page, const std::string& rootPa
             return;
     }
     m_history.resize(size_t(m_historyIndex + 1));
-    m_history.push_back({page, rootPage});
+    m_history.push_back({page, rootPage, page == "displayhdr" ? m_displaySelection : std::nullopt});
     // A long session must not keep every step; the oldest go first.
     if (m_history.size() > kMaxHistoryLength)
         m_history.erase(m_history.begin(), m_history.end() - kMaxHistoryLength);
@@ -377,6 +377,8 @@ void SettingsWindow::navigate(const std::string& page, const std::string& rootPa
 
 void SettingsWindow::showHistoryEntry(int index)
 {
+    if (m_page)
+        m_page->aboutToLeave();
     m_historyIndex = index;
     const HistoryEntry& entry = m_history[size_t(index)];
     const PageInfo* info = findPage(entry.page);
@@ -483,6 +485,13 @@ void SettingsWindow::pushPage(const std::string& id)
     if (m_historyIndex < 0)
         return;
     navigate(id, m_history[size_t(m_historyIndex)].rootPage);
+}
+
+std::optional<SettingsWindow::DisplayTarget> SettingsWindow::hdrTarget() const
+{
+    if (m_historyIndex < 0)
+        return {};
+    return m_history[size_t(m_historyIndex)].displayTarget;
 }
 
 void SettingsWindow::goBack()

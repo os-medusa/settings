@@ -3369,3 +3369,99 @@ msgstr ""
 #: src/pages/display/displaypage.cpp
 msgid "Disabled"
 msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR information is unavailable for this display."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR details"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Hide HDR details"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR active"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR off"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR unavailable"
+msgstr ""
+
+#: src/pages/display/hdrpage.cpp
+msgid "Choose a display in Display settings first."
+msgstr ""
+
+#: src/pages/display/hdrpage.cpp
+msgid "Choose a display"
+msgstr ""
+
+#: src/pages/display/hdrpage.cpp
+msgid "Reading display settings…"
+msgstr ""
+
+#: src/pages/display/hdrpage.cpp
+msgid "The selected display changed. Choose a display again."
+msgstr ""
+
+#: src/window/pagelist.cpp
+msgid "HDR"
+msgstr ""
+
+#: src/window/pagelist.cpp
+msgid "high dynamic range, HDR, SDR reference white, luminance"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR reference white (80–400 cd/m²)"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Show HDR sample"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Close HDR sample"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR sample viewer is unavailable in this installation."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Press Esc or click the sample to close it."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Static PQ HDR sample, not a measurement. Night Light and software dimming may affect its appearance; turn them off temporarily if needed."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "The sample requires confirmed HDR, no display mirroring, and settled display settings."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "The selected HDR display changed. The sample was closed."
+msgstr ""
+
+#: src/pages/display/hdrsample.cpp
+msgid "The HDR sample timed out."
+msgstr ""
+
+#: src/pages/display/hdrsample.cpp
+msgid "The HDR sample could not be shown safely."
+msgstr ""
+
+#: src/pages/display/hdrsample.cpp
+msgid "Could not start the HDR sample viewer."
+msgstr ""

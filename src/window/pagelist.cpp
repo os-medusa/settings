@@ -86,6 +86,10 @@ static std::vector<PageInfo> makePages()
          .keywords = trNoop("touch, touch screen, touch panel")});
 
     // Sub pages, opened from inside a sidebar page; search lists them after it.
+    add({.id = "displayhdr", .name = "displayhdr", .title = trNoop("HDR"),
+         .icon = "display.svg", .iconColor = Color::rgb(0x0087ED),
+         .keywords = trNoop("high dynamic range, HDR, SDR reference white, luminance"),
+         .parentId = "display"});
     add({.id = "about", .name = "about", .title = trNoop("About"), .icon = "about.svg",
          .iconColor = Color::rgb(0x24A7FD),
          .keywords = trNoop("system, version, kernel, processor, memory, storage, hardware"),

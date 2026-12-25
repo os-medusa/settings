@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "ui/segmented_control.h"
 #include "ui/switch.h"
 #include "ui/test_input.h"
+#include "ui/text_field.h"
 #include "widgets/listrow.h"
 #include "widgets/rowcombobox.h"
 
@@ -51,6 +53,13 @@ std::string cardDevice()
 }
 
 using Request = std::tuple<std::string, bool, RequestedMode, uint32_t, uint32_t>;
+struct HdrRequest {
+    std::string instance;
+    uint64_t generation, revision;
+    std::string id;
+    bool hdr;
+    int32_t white;
+};
 
 // The compositor's display service, the night light and brightness of
 // cutefish-services, on a thread of their own: the page reads brightness
@@ -60,7 +69,7 @@ class FakeServices
 public:
     enum class Layout { Single, Extended, Mirrored, Three };
 
-    enum class ColorApi { Absent, BuiltInOnly };
+    enum class ColorApi { Absent, BuiltInOnly, BothOutputs, BothOutputsHdrExternal, Unsupported };
 
     explicit FakeServices(Layout layout = Layout::Single, bool reject = false, ColorApi colorApi = ColorApi::Absent)
     {
@@ -83,7 +92,9 @@ public:
     std::vector<std::vector<Request>> requests() const { return locked(m_requests); }
     std::vector<std::vector<Placement>> placements() const { return locked(m_placements); }
     std::vector<bool> previews() const { return locked(m_previews); }
+    std::vector<HdrRequest> hdrRequests() const { return locked(m_hdrRequests); }
     std::vector<std::string> confirmed() const { return locked(m_confirmed); }
+    std::vector<std::string> reverted() const { return locked(m_reverted); }
     int32_t schedule() const { return locked(m_schedule); }
     bool nightEnabled() const { return locked(m_nightEnabled); }
     std::vector<std::string> brightnessDisplays() const { return locked(m_brightnessDisplays); }
@@ -158,6 +169,14 @@ private:
         std::vector<LogicalDisplay> savedLogicals;
         std::vector<Placement> savedPlacements;
         std::string previewToken;
+        // Distinct saved whites make it observable which physical output an
+        // HDR page is editing, even when both outputs are on an SDR route.
+        std::map<std::string, std::pair<bool, int32_t>> colors;
+        for (const auto& output : physical)
+            colors.emplace(output.sessionId,
+                           std::pair{colorApi == ColorApi::BothOutputsHdrExternal && output.sessionId == "DP-1",
+                                     output.sessionId == "eDP-1" ? 203 : 310});
+        auto savedColors = colors;
 
         dbus::Object display(bus.get(), "/org/cutefish/DisplayConfig1", "org.cutefish.DisplayConfig1");
         display.addMethod("GetState", [&] {
@@ -167,19 +186,63 @@ private:
                                    logicals, placements, previewToken,
                                    previewToken.empty() ? uint64_t(0) : uint64_t(deadline));
         });
-        // Older services have no color method at all. The newer fake advertises
-        // an SDR route with an optional HDR switch, ICC and dimming on eDP only.
-        if (colorApi == ColorApi::BuiltInOnly) {
+        // Older services have no color method at all. Both the builtin-only
+        // and two-output configurations use actual, distinct color replies.
+        // Unsupported HDR deliberately still has SDR ICC/dimming capabilities.
+        if (colorApi != ColorApi::Absent) {
             display.addMethod("GetOutputColorState", [&] {
                 using V = base::json::Value;
-                auto builtin = V::object({{"id", "eDP-1"}, {"supported", true}, {"requested", false},
-                    {"active", false}, {"referenceWhite", 203}, {"configuredHdrTransport", false},
-                    {"crtcState", "enabled"}, {"presentationRoute", "sdr"}, {"iccSelectable", true},
-                    {"sdrIcc", V::object({{"configured", false}, {"active", false}, {"status", ""}})},
-                    {"softwareLuminance", V::object({{"selectable", true}, {"requestedPermille", 850},
-                        {"effectivePermille", 850}, {"confirmedPermille", 850}, {"reason", ""}})}});
+                V::Array rows;
+                for (const auto& output : physical) {
+                    if (colorApi == ColorApi::BuiltInOnly && output.sessionId != "eDP-1")
+                        continue;
+                    const auto [hdr, white] = colors.at(output.sessionId);
+                    const bool supported = colorApi != ColorApi::Unsupported;
+                    rows.push_back(V::object({{"id", output.sessionId}, {"supported", supported},
+                        {"requested", hdr}, {"active", hdr}, {"referenceWhite", white},
+                        {"status", hdr ? "active" : supported ? "off" : "unsupported"},
+                        {"configuredHdrTransport", hdr}, {"crtcState", "enabled"},
+                        {"presentationRoute", hdr ? "hdr-pq" : "sdr"}, {"iccSelectable", !hdr},
+                        {"effectiveReferenceWhite", hdr ? V(white) : V()},
+                        {"scanoutBitsPerChannel", hdr ? V(10) : V()},
+                        {"sdrIcc", V::object({{"configured", false}, {"active", false}, {"status", ""}})},
+                        {"softwareLuminance", V::object({{"selectable", true}, {"requestedPermille", 850},
+                            {"effectivePermille", 850}, {"confirmedPermille", 850}, {"reason", ""}})}}));
+                }
                 return V::object({{"version", 1}, {"instance", "test"}, {"generation", std::to_string(generation)},
-                    {"revision", std::to_string(revision)}, {"outputs", V::Array{std::move(builtin)}}}).serialize();
+                    {"revision", std::to_string(revision)}, {"outputs", std::move(rows)}}).serialize();
+            });
+            display.addMethod("PreviewOutputColor", [&](const std::string& instance, uint64_t gen, uint64_t rev,
+                                                        const std::string& id, bool hdr, int32_t white) {
+                std::string token;
+                {
+                    std::lock_guard lock(m_mutex);
+                    m_hdrRequests.push_back({instance, gen, rev, id, hdr, white});
+                    token = "hdr-" + std::to_string(m_hdrRequests.size());
+                }
+                const bool present = std::any_of(physical.begin(), physical.end(), [&](const auto& output) {
+                    return output.sessionId == id;
+                });
+                const bool valid = instance == "test" && gen == generation && rev == revision && present
+                        && colorApi != ColorApi::Unsupported && white >= 80 && white <= 400
+                        && (colorApi != ColorApi::BuiltInOnly || id == "eDP-1") && previewToken.empty();
+                if (!valid) {
+                    display.emitSignal("OperationFinished", token, false, false, uint32_t(ErrorCode::StaleConfiguration),
+                                       std::string("Rejected test preview"), std::vector<std::string>{id},
+                                       generation, revision);
+                    return token;
+                }
+                savedColors = colors;
+                savedLogicals = logicals;
+                savedPlacements = placements;
+                previewToken = token;
+                colors.at(id) = {hdr, white};
+                ++revision;
+                display.emitSignal("OperationFinished", token, true, false, uint32_t(0), std::string(),
+                                   std::vector<std::string>{id}, generation, revision);
+                display.emitSignal("StateChanged", generation, revision);
+                display.emitSignal("OutputColorChanged", id);
+                return token;
             });
         }
         m_unplug = [&] {
@@ -207,6 +270,7 @@ private:
                     previewToken = token;
                     savedLogicals = logicals;
                     savedPlacements = placements;
+                    savedColors = colors;
                 }
                 ++revision;
                 for (const auto& [id, enabled, mode, scale120, rotation] : displays) {
@@ -266,13 +330,20 @@ private:
             previewToken.clear();
             display.emitSignal("StateChanged", generation, revision);
         });
-        display.addMethod("RevertConfiguration", [&](const std::string&) {
+        display.addMethod("RevertConfiguration", [&](const std::string& token) {
             previewToken.clear();
             logicals = savedLogicals;
             placements = savedPlacements;
+            colors = savedColors;
+            {
+                std::lock_guard lock(m_mutex);
+                m_reverted.push_back(token);
+            }
             display.emitSignal("StateChanged", generation, ++revision);
+            display.emitSignal("OutputColorChanged", std::string());
         });
         display.addSignal("StateChanged", "tt");
+        display.addSignal("OutputColorChanged", "s");
         display.addSignal("OperationFinished", "sbbusastt");
         display.addSignal("PreviewChanged", "sttt");
         display.publish();
@@ -338,8 +409,10 @@ private:
     mutable std::mutex m_mutex;
     std::vector<std::vector<Request>> m_requests;
     std::vector<bool> m_previews;
+    std::vector<HdrRequest> m_hdrRequests;
     std::vector<std::vector<Placement>> m_placements;
     std::vector<std::string> m_confirmed;
+    std::vector<std::string> m_reverted;
     int32_t m_schedule = 0;
     bool m_nightEnabled = false;
     std::vector<std::string> m_brightnessDisplays;
@@ -511,6 +584,7 @@ TEST(DisplaySections, LegacyOutputAndSessionNightLightHaveIndependentAvailabilit
     ASSERT_TRUE(waitFor([&] { return driver.shows("display:name") && driver.shows("display:nightlight"); }));
     EXPECT_TRUE(driver.shows("display:screen-section"));
     EXPECT_FALSE(driver.shows("display:color-section"));
+    EXPECT_FALSE(driver.shows("display:hdr-open"));
     EXPECT_FALSE(driver.shows("display:dim-group"));
     EXPECT_TRUE(driver.shows("display:comfort-section"));
     services.unplugLast();
@@ -546,7 +620,9 @@ TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
     };
     EXPECT_TRUE(inSection("display:resolution", "display:screen-section"));
     EXPECT_TRUE(inSection("display:brightness", "display:screen-section"));
-    EXPECT_TRUE(inSection("display:hdr-switch", "display:color-section"));
+    EXPECT_TRUE(inSection("display:hdr-open", "display:color-section"));
+    EXPECT_FALSE(driver.shows("display:hdr-switch"));
+    EXPECT_FALSE(driver.shows("display:hdr-white"));
     EXPECT_TRUE(inSection("display:icc-profile", "display:color-section"));
     EXPECT_TRUE(inSection("display:dim-slider", "display:comfort-section"));
     EXPECT_TRUE(inSection("display:nightlight-open", "display:comfort-section"));
@@ -584,20 +660,39 @@ TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
         ASSERT_TRUE(waitFor([&] { return driver.dialog() == nullptr; }));
     }
 
-    ASSERT_TRUE(scrollTo(driver, "page:display", "display:color-toggle-details"));
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:hdr-open"));
+    ASSERT_TRUE(driver.click("display:hdr-open"));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("page:displayhdr") && driver.shows("display:hdr-switch"); }));
+    EXPECT_TRUE(driver.shows("display:hdr-status"));
+    EXPECT_TRUE(driver.shows("display:hdr-white")); // Calibration is primary, not a diagnostic.
+    EXPECT_FALSE(driver.shows("display:color-details"));
+    EXPECT_FALSE(driver.shows("display:configured-transport"));
+    EXPECT_FALSE(driver.shows("display:dim-effective"));
+    EXPECT_FALSE(driver.shows("display:dim-slider"));
+    EXPECT_FALSE(driver.shows("display:icc-profile"));
+    EXPECT_FALSE(driver.shows("display:nightlight-open"));
+    if (const char* dir = std::getenv("MEDUSA_SETTINGS_CAPTURE_DIR"))
+        EXPECT_TRUE(driver.window().grab().savePng((std::filesystem::path(dir) / "hdr.png").string()));
+
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:color-toggle-details"));
     ASSERT_TRUE(driver.click("display:color-toggle-details"));
     EXPECT_TRUE(driver.shows("display:color-details"));
     EXPECT_TRUE(driver.shows("display:configured-transport"));
+    EXPECT_FALSE(driver.shows("display:dim-effective")); // No unrelated dim diagnostics on the HDR page.
     ASSERT_TRUE(driver.click("display:color-toggle-details"));
     EXPECT_FALSE(driver.shows("display:configured-transport"));
     EXPECT_TRUE(services.requests().empty());
+    EXPECT_TRUE(services.hdrRequests().empty());
 
     // At the minimum supported Settings width the disclosure remains reachable.
     driver.window().resize({640, 500});
     driver.layout();
-    ASSERT_TRUE(scrollTo(driver, "page:display", "display:color-toggle-details"));
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:color-toggle-details"));
     ASSERT_TRUE(driver.click("display:color-toggle-details"));
     EXPECT_TRUE(driver.shows("display:configured-transport"));
+    ASSERT_TRUE(driver.click("window:back"));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("page:display") && driver.shows("display:hdr-open"); }));
+    EXPECT_FALSE(driver.shows("display:hdr-white"));
 }
 
 TEST(DisplaySections, SwitchingOutputDoesNotLeaveStaleColorOrDimmingControls)
@@ -618,6 +713,172 @@ TEST(DisplaySections, SwitchingOutputDoesNotLeaveStaleColorOrDimmingControls)
     EXPECT_TRUE(driver.shows("display:comfort-section"));
     EXPECT_TRUE(driver.shows("display:dim-slider"));
     EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplaySections, HdrPagePinsThePhysicalOutputAcrossHistoryAndRejectsHotplugFallback)
+{
+    FakeServices services(FakeServices::Layout::Extended, false, FakeServices::ColorApi::BothOutputs);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:tabs") && driver.shows("display:hdr-open"); }));
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 1));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:hdr-open"); }));
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:hdr-open"));
+    ASSERT_TRUE(driver.click("display:hdr-open"));
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("page:displayhdr") && driver.shows("display:hdr-white")
+               && driver.text("display:hdr-white") == "310";
+    }));
+    auto* hdr = driver.find<SwitchRow>("display:hdr-switch");
+    ASSERT_TRUE(hdr);
+    ASSERT_TRUE(hdr->control()->isEnabled());
+    EXPECT_FALSE(hdr->isChecked());
+    driver.setKeyboardFocus(true);
+    hdr->control()->setFocus();
+    driver.typeKey(key::Space);
+    ASSERT_TRUE(waitFor([&] { return services.hdrRequests().size() == 1 && driver.dialog() != nullptr; }));
+    const auto requests = services.hdrRequests();
+    EXPECT_EQ(requests.front().instance, "test");
+    EXPECT_EQ(requests.front().id, "DP-1");
+    EXPECT_EQ(requests.front().generation, 1u);
+    EXPECT_EQ(requests.front().revision, 1u);
+    EXPECT_TRUE(requests.front().hdr);
+    EXPECT_EQ(requests.front().white, 310);
+    auto confirmation = scenario.dialog();
+    ASSERT_TRUE(confirmation);
+    ASSERT_TRUE(confirmation->clickText("Keep"));
+    confirmation.reset();
+    ASSERT_TRUE(waitFor([&] { return services.confirmed().size() == 1 && driver.dialog() == nullptr; }));
+    EXPECT_EQ(services.confirmed().front(), "hdr-1");
+
+    ASSERT_TRUE(driver.click("window:back"));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("page:display") && driver.shows("display:tabs"); }));
+    auto* tabs = driver.find<SegmentedControl>("display:tabs");
+    ASSERT_TRUE(tabs);
+    EXPECT_EQ(tabs->currentIndex(), 1);
+    ASSERT_TRUE(driver.click("window:forward"));
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("page:displayhdr") && driver.shows("display:hdr-white")
+               && driver.text("display:hdr-white") == "310";
+    }));
+
+    services.unplugLast();
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("page:displayhdr") && driver.shows("display:hdr-choose-output")
+               && driver.shows("display:hdr-target-unavailable");
+    }));
+    // Explicit stale-target presentation proves this is not only the
+    // transient loading state. Never fall back silently to the remaining eDP.
+    for (const auto* row : driver.findAll<SwitchRow>("display:hdr-switch"))
+        EXPECT_FALSE(driver.shows("display:hdr-switch") && row->control()->isEnabled());
+    for (const auto* white : driver.findAll<TextField>("display:hdr-white"))
+        EXPECT_FALSE(driver.shows("display:hdr-white") && white->isEnabled());
+    EXPECT_FALSE(driver.shows("display:hdr-preview-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-reset"));
+    EXPECT_EQ(services.hdrRequests().size(), 1u);
+    EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplaySections, LeavingHdrPageRevertsItsAcknowledgedPreviewWithoutChangingOtherOutputs)
+{
+    FakeServices services(FakeServices::Layout::Extended, false, FakeServices::ColorApi::BothOutputsHdrExternal);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    const auto openHdr = [&](const char* expectedWhite) {
+        EXPECT_TRUE(waitFor([&] { return driver.shows("display:hdr-open"); }));
+        EXPECT_TRUE(scrollTo(driver, "page:display", "display:hdr-open"));
+        EXPECT_TRUE(driver.click("display:hdr-open"));
+        return waitFor([&] {
+            return driver.shows("page:displayhdr") && driver.shows("display:hdr-white")
+                   && driver.text("display:hdr-white") == expectedWhite;
+        });
+    };
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:tabs"); }));
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 1));
+    ASSERT_TRUE(openHdr("310"));
+    auto* oldHdr = driver.find<SwitchRow>("display:hdr-switch");
+    ASSERT_TRUE(oldHdr);
+    EXPECT_TRUE(oldHdr->isChecked());
+    // Reset HDR previews both a disabled transport and default reference
+    // white. Start via the actual HDR page so the Screen acquires ownership.
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:hdr-reset"));
+    ASSERT_TRUE(driver.click("display:hdr-reset"));
+    ASSERT_TRUE(waitFor([&] { return services.hdrRequests().size() == 1 && driver.dialog() != nullptr; }));
+    const auto requested = services.hdrRequests();
+    EXPECT_EQ(requested.front().id, "DP-1");
+    EXPECT_FALSE(requested.front().hdr);
+    EXPECT_EQ(requested.front().white, 203);
+
+    // Explicit non-pointer navigation can close the page even when the
+    // confirmation dialog is modal. Its destructor must revert an owned,
+    // acknowledged preview; never issue a second preview or keep by itself.
+    scenario.settingsWindow().goBack();
+    ASSERT_TRUE(waitFor([&] {
+        return services.reverted().size() == 1 && driver.dialog() == nullptr && driver.shows("page:display");
+    }));
+    EXPECT_EQ(services.reverted().front(), "hdr-1");
+    EXPECT_TRUE(services.confirmed().empty());
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("display:hdr-open") && driver.find("display:hdr-open")->isEnabled();
+    }));
+    ASSERT_TRUE(openHdr("310"));
+    auto* restoredHdr = driver.find<SwitchRow>("display:hdr-switch");
+    ASSERT_TRUE(restoredHdr);
+    EXPECT_TRUE(restoredHdr->isChecked());
+
+    ASSERT_TRUE(driver.click("window:back"));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("page:display") && driver.shows("display:tabs"); }));
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 0));
+    ASSERT_TRUE(openHdr("203"));
+    auto* untouchedHdr = driver.find<SwitchRow>("display:hdr-switch");
+    ASSERT_TRUE(untouchedHdr);
+    EXPECT_FALSE(untouchedHdr->isChecked());
+    EXPECT_EQ(services.hdrRequests().size(), 1u);
+    EXPECT_EQ(services.reverted().size(), 1u);
+    EXPECT_TRUE(services.requests().empty());
+}
+
+TEST(DisplaySections, OpeningHdrWithoutSelectionNeverChoosesAnOutputSilently)
+{
+    FakeServices services(FakeServices::Layout::Extended, false, FakeServices::ColorApi::BothOutputs);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("displayhdr");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("page:displayhdr") && driver.shows("display:hdr-target-unavailable")
+               && driver.shows("display:hdr-choose-output");
+    }));
+    EXPECT_FALSE(driver.shows("display:hdr-switch"));
+    EXPECT_FALSE(driver.shows("display:hdr-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-preview-white"));
+    ASSERT_TRUE(driver.click("display:hdr-choose-output"));
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("page:display") && driver.shows("display:tabs") && driver.shows("display:hdr-open");
+    }));
+    EXPECT_TRUE(services.hdrRequests().empty());
+}
+
+TEST(DisplaySections, UnsupportedHdrCannotOfferEditingControls)
+{
+    FakeServices services(FakeServices::Layout::Single, false, FakeServices::ColorApi::Unsupported);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-profile") && driver.shows("display:dim-slider"); }));
+    EXPECT_FALSE(driver.shows("display:hdr-switch"));
+    EXPECT_FALSE(driver.shows("display:hdr-white"));
+    // The informative summary is useful even when HDR cannot be activated.
+    ASSERT_TRUE(driver.shows("display:hdr-open"));
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:hdr-open"));
+    ASSERT_TRUE(driver.click("display:hdr-open"));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("page:displayhdr") && driver.shows("display:hdr-status"); }));
+    for (const auto* row : driver.findAll<SwitchRow>("display:hdr-switch"))
+        EXPECT_FALSE(driver.shows("display:hdr-switch") && row->control()->isEnabled());
+    for (const auto* white : driver.findAll<TextField>("display:hdr-white"))
+        EXPECT_FALSE(driver.shows("display:hdr-white") && white->isEnabled());
+    EXPECT_TRUE(services.hdrRequests().empty());
 }
 
 namespace {

@@ -22,6 +22,7 @@ using settings::testing::findView;
 namespace {
 class TestPanel : public settings::OutputColorPanel {
 public:
+    using OutputColorPanel::OutputColorPanel;
     using OutputColorPanel::complete;
     using OutputColorPanel::present;
     using OutputColorPanel::presentSnapshot;
@@ -63,7 +64,7 @@ public:
 TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOutput)
 {
     Window window;
-    auto owned = std::make_unique<TestPanel>();
+    auto owned = std::make_unique<TestPanel>(nullptr, nullptr, settings::OutputColorPanel::Mode::HdrPage);
     auto *panel = owned.get();
     window.setContentView(std::move(owned));
     window.resize({ 720, 640 });
@@ -98,10 +99,8 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     auto* disclosure = findView<settings::ListRow>(panel, "display:color-toggle-details");
     auto* details = findView(panel, "display:color-details");
     ASSERT_TRUE(disclosure && details);
-    EXPECT_FALSE(details->isVisible());
-    disclosure->setFocus();
-    TestInput::typeKey(window, key::Return);
-    ASSERT_TRUE(details->isVisible());
+    EXPECT_FALSE(details->isVisible()); // Calibration is now outside diagnostics.
+    EXPECT_TRUE(field->isVisible());
     field->setText("401");
     button->setFocus();
     TestInput::typeKey(window, key::Return);
@@ -130,10 +129,11 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     EXPECT_FALSE(button->isEnabled());
     disclosure->setFocus();
     TestInput::typeKey(window, key::Space);
-    EXPECT_FALSE(details->isVisible());
+    EXPECT_TRUE(details->isVisible());
     EXPECT_EQ(status->text(), "HDR is not available on this output.");
     panel->present({});
-    EXPECT_FALSE(panel->isVisible());
+    EXPECT_FALSE(findView(panel, "display:hdr-controls")->isVisible());
+    EXPECT_TRUE(findView(panel, "display:hdr-empty")->isVisible());
 }
 
 TEST(DisplayColorPanel, HidesNewDiagnosticsAndControlsWithoutSupportingState)
@@ -397,8 +397,10 @@ TEST(DisplayColorPanel, GroupsControlsByScopeAndCollapsesDetailsAtNarrowWidths)
     ASSERT_TRUE(choose && choose->isVisible());
     EXPECT_TRUE(findView(dim, "display:dim-slider"));
     EXPECT_TRUE(findView(details, "display:configured-transport"));
-    EXPECT_TRUE(findView(details, "display:dim-saved"));
-    EXPECT_TRUE(findView(details, "display:hdr-white"));
+    EXPECT_FALSE(findView(details, "display:dim-saved"));
+    EXPECT_FALSE(findView(details, "display:hdr-white"));
+    EXPECT_TRUE(findView(dim, "display:dim-saved"));
+    EXPECT_TRUE(findView(color, "display:hdr-open"));
     panel->setOutputControlsEnabled(false);
     EXPECT_FALSE(choose->isEnabled());
     EXPECT_FALSE(dim->isEnabled());
@@ -407,7 +409,7 @@ TEST(DisplayColorPanel, GroupsControlsByScopeAndCollapsesDetailsAtNarrowWidths)
 
     auto image = window.grab(1000000000);
     ASSERT_FALSE(image.isNull());
-    const auto toggleRect = settings::testing::windowRect(window, "display:color-toggle-details");
+    const auto toggleRect = settings::testing::windowRect(window, "display:hdr-open");
     const auto dimRect = settings::testing::windowRect(window, "display:dim-slider");
     EXPECT_GT(toggleRect.height, 0);
     EXPECT_GT(dimRect.y, toggleRect.y + toggleRect.height);
@@ -421,4 +423,42 @@ TEST(DisplayColorPanel, GroupsControlsByScopeAndCollapsesDetailsAtNarrowWidths)
     EXPECT_TRUE(comfort->isVisible());
     panel->setNightLightAvailable(false);
     EXPECT_FALSE(panel->isVisible());
+}
+
+
+TEST(DisplayColorPanel, OverviewReportsConfirmedHdrAndDoesNotExposeHdrControls)
+{
+    using namespace cutefish::display;
+    Window window;
+    auto owned = std::make_unique<TestPanel>();
+    auto* panel = owned.get();
+    window.setContentView(std::move(owned));
+    window.resize({500, 480});
+    window.show();
+    TestDriver driver(window, [](const std::string& message) { ADD_FAILURE() << message; });
+    OutputColorSnapshot snap;
+    snap.color.id = "selected"; snap.color.supported = true;
+    snap.presentation = OutputPresentationState{false, CrtcPresentationState::Enabled,
+                                                OutputPresentationRoute::Sdr};
+    panel->presentSnapshot(snap);
+    EXPECT_TRUE(driver.shows("display:hdr-open"));
+    EXPECT_FALSE(driver.shows("display:hdr-switch"));
+    EXPECT_TRUE(driver.showsText("HDR off"));
+    int opens = 0;
+    panel->onOpenHdr = [&] { ++opens; };
+    ASSERT_TRUE(driver.click("display:hdr-open"));
+    EXPECT_EQ(opens, 1);
+    snap.color.requested = true;
+    panel->presentSnapshot(snap);
+    EXPECT_TRUE(driver.showsText("HDR requested"));
+    snap.color.active = true;
+    snap.presentation = OutputPresentationState{true, CrtcPresentationState::Enabled,
+                                                OutputPresentationRoute::HdrPq};
+    panel->presentSnapshot(snap);
+    EXPECT_TRUE(driver.showsText("HDR active"));
+    snap.color.active = snap.color.requested = snap.color.supported = false;
+    snap.presentation = OutputPresentationState{false, CrtcPresentationState::Enabled,
+                                                OutputPresentationRoute::Sdr};
+    panel->presentSnapshot(snap);
+    EXPECT_TRUE(driver.showsText("HDR unavailable"));
 }

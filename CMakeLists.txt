@@ -109,6 +109,11 @@ foreach(page ${SETTINGS_BUILT_PAGES})
     endif()
 endforeach()
 
+option(SETTINGS_ENABLE_HDR_PREVIEW "Build the optional native Wayland HDR preview" ON)
+if(SETTINGS_ENABLE_HDR_PREVIEW AND "display" IN_LIST SETTINGS_BUILT_PAGES)
+    add_subdirectory(hdr-preview)
+endif()
+
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE settings-ui)
 

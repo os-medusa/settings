@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "colorpanel.h"
+#include "hdrsample.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -67,22 +68,37 @@ protected:
 };
 
 }
-OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Window* dialogParent)
-    : m_client(client), m_dialogParent(dialogParent), m_service(base::dbus::Connection::session(), "org.cutefish.DisplayConfig",
+OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Window* dialogParent, Mode mode)
+    : m_mode(mode), m_client(client), m_dialogParent(dialogParent), m_service(base::dbus::Connection::session(), "org.cutefish.DisplayConfig",
           "/org/cutefish/DisplayConfig1", "org.cutefish.DisplayConfig1")
 {
     setName("display:output-color");
     setSpacing(metrics::sectionSpacing);
     setLayoutHints({.fillWidth = true});
     buildColorControls();
+    buildHdrPage();
     buildDetails();
     buildComfortControls();
-    if (m_client)
+    if (m_client) {
         m_finished = m_client->operationFinished.connect([this](const auto& result) {
             if (m_waiting)
                 complete(result.succeeded && !result.degraded, result.message);
         });
-    m_colorChanged = m_service.onSignal("OutputColorChanged", [this](const auto &) { refresh(); });
+        if (m_mode == Mode::HdrPage) {
+            m_sample = std::make_unique<HdrSampleSession>(
+                [this] { m_client->refresh(); },
+                [this] { refresh(); },
+                [this] { render(); });
+            m_sampleStateChanged = m_client->stateChanged.connect([this] {
+                m_sample->stateRefreshed(sampleTarget());
+            });
+        }
+    }
+    m_colorChanged = m_service.onSignal("OutputColorChanged", [this](const auto &) {
+        if (m_sample && m_sample->active())
+            m_sample->stop(tr("The selected HDR display changed. The sample was closed."));
+        refresh();
+    });
     updateSections();
 }
 
@@ -90,14 +106,16 @@ void OutputColorPanel::buildColorControls()
 {
     m_colorSection = addChild<Section>(tr("Color and HDR"));
     m_colorSection->setName("display:color-section");
-    m_hdrCard = m_colorSection->addChild<Card>(Card::Style::List);
-    m_hdr = m_hdrCard->addChild<SwitchRow>(tr("High dynamic range (HDR)"));
-    m_hdr->setName("display:hdr-switch");
-    m_status = m_colorSection->addChild<Footnote>()->label();
-    m_status->setName("display:hdr-status");
+    auto* hdrOverview = m_colorSection->addChild<Card>(Card::Style::List);
+    m_hdrOpen = hdrOverview->addChild<NavigationItem>(tr("High dynamic range (HDR)"));
+    m_hdrOpen->setName("display:hdr-open");
+    m_hdrOpen->onClicked = [this] {
+        if (m_state && onOpenHdr)
+            onOpenHdr();
+    };
     m_feedback = m_colorSection->addChild<Footnote>();
     m_feedback->setColor(ColorId::Text);
-    m_feedback->label()->setName("display:hdr-reason");
+    m_feedback->label()->setName("display:color-feedback");
 
     m_profileGroup = m_colorSection->addChild<ColumnLayout>();
     m_profileGroup->setLayoutHints({.fillWidth = true});
@@ -130,34 +148,38 @@ void OutputColorPanel::buildColorControls()
         else if (choice == ProfileComboBox::Import)
             chooseProfile();
     };
+}
+
+void OutputColorPanel::buildHdrPage()
+{
+    m_hdrEmpty = addChild<NoteCard>(tr("HDR information is unavailable for this display."));
+    m_hdrEmpty->setName("display:hdr-empty");
+    m_hdrSection = addChild<ColumnLayout>();
+    m_hdrSection->setName("display:hdr-controls");
+    m_hdrSection->setLayoutHints({.fillWidth = true});
+    m_hdrSection->setSpacing(metrics::sectionLabelSpacing);
+
+    m_hdrCard = m_hdrSection->addChild<Card>(Card::Style::List);
+    m_hdr = m_hdrCard->addChild<SwitchRow>(tr("High dynamic range (HDR)"));
+    m_hdr->setName("display:hdr-switch");
+    m_status = m_hdrSection->addChild<Footnote>()->label();
+    m_status->setName("display:hdr-status");
+    m_hdrFeedback = m_hdrSection->addChild<Footnote>();
+    m_hdrFeedback->setColor(ColorId::Text);
+    m_hdrFeedback->label()->setName("display:hdr-reason");
     m_hdr->onToggled = [this](bool enabled) {
         if (m_state)
             preview(enabled, m_state->white);
     };
-}
 
-void OutputColorPanel::buildDetails()
-{
-    auto* toggleCard = m_colorSection->addChild<Card>(Card::Style::List);
-    m_disclosure = toggleCard->addChild<ListRow>();
-    m_disclosure->setName("display:color-toggle-details");
-    m_chevron = m_disclosure->addContent<TrailingIcon>("chevron-down", 16);
-    m_chevron->icon()->setOpacity(0.6);
-    m_details = m_colorSection->addChild<ColumnLayout>();
-    m_details->setName("display:color-details");
-    m_details->setLayoutHints({.fillWidth = true});
-    m_details->setSpacing(metrics::controlSpacing);
-    m_disclosure->onClicked = [this] { setDetailsExpanded(!m_details->isVisible()); };
-    setDetailsExpanded(false);
-
-    m_calibration = m_details->addChild<Card>(Card::Style::List);
-    m_whiteRow = m_calibration->addChild<TextFieldRow>(tr("SDR reference white (cd/m²)"), 80);
+    m_calibration = m_hdrSection->addChild<Card>(Card::Style::List);
+    m_whiteRow = m_calibration->addChild<TextFieldRow>(tr("SDR reference white (80–400 cd/m²)"), 80);
     m_white = m_whiteRow->field();
     m_white->setMaximumLength(3);
     m_white->setName("display:hdr-white");
-    m_try = m_details->addChild<StandardButton>(tr("Preview reference white"));
+    m_try = m_hdrSection->addChild<StandardButton>(tr("Preview reference white"));
     m_try->setName("display:hdr-preview-white");
-    m_reset = m_details->addChild<StandardButton>(tr("Reset HDR settings"));
+    m_reset = m_hdrSection->addChild<StandardButton>(tr("Reset HDR settings"));
     m_reset->setName("display:hdr-reset");
     m_try->onClicked = [this] {
         if (!m_state)
@@ -174,6 +196,73 @@ void OutputColorPanel::buildDetails()
         preview(m_state->requested, v);
     };
     m_reset->onClicked = [this] { preview(false, 203); };
+    m_sampleOpen = m_hdrSection->addChild<StandardButton>(tr("Show HDR sample"));
+    m_sampleOpen->setName("display:hdr-sample-open");
+    m_sampleOpen->onClicked = [this] {
+        if (const auto target = sampleTarget(); target && m_sample)
+            m_sample->start(*target);
+    };
+    m_sampleClose = m_hdrSection->addChild<StandardButton>(tr("Close HDR sample"));
+    m_sampleClose->setName("display:hdr-sample-close");
+    m_sampleClose->onClicked = [this] {
+        if (m_sample)
+            m_sample->stop({}, false);
+    };
+    m_sampleHelp = m_hdrSection->addChild<Footnote>();
+    m_sampleHelp->setName("display:hdr-sample-status");
+    m_sampleOpen->setVisible(false);
+    m_sampleClose->setVisible(false);
+    m_sampleHelp->setVisible(false);
+}
+
+std::optional<HdrSampleTarget> OutputColorPanel::sampleTarget() const
+{
+    if (m_mode != Mode::HdrPage || !m_client || !m_outputControlsEnabled || m_waiting
+        || !m_client->available() || m_client->busy() || !m_state
+        || m_state->id != m_selected || m_state->instance != m_instance
+        || m_state->generation != m_generation || m_state->revision != m_revision)
+        return {};
+    return hdrSampleTarget(m_client->state(), cutefish::display::OutputColorSnapshot{
+        *m_state, m_presentation, m_softwareLuminance});
+}
+
+void OutputColorPanel::updateSampleUi()
+{
+    const bool running = m_sample && m_sample->active();
+    const bool installed = m_sample && HdrSampleSession::installed();
+    const bool eligible = sampleTarget().has_value();
+    const bool supported = m_mode == Mode::HdrPage && m_state && (m_state->supported || m_state->requested);
+    m_sampleOpen->setVisible(installed && supported && !running);
+    m_sampleOpen->setEnabled(eligible && !running);
+    m_sampleClose->setVisible(running);
+    const auto message = m_sample ? m_sample->message() : std::string();
+    m_sampleHelp->setText(!message.empty() ? message
+                          : !installed ? tr("HDR sample viewer is unavailable in this installation.")
+                          : running ? tr("Press Esc or click the sample to close it.")
+                          : eligible ? tr("Static PQ HDR sample, not a measurement. Night Light and software dimming may affect its appearance; turn them off temporarily if needed.")
+                          : tr("The sample requires confirmed HDR, no display mirroring, and settled display settings."));
+    m_sampleHelp->setVisible(supported);
+}
+
+void OutputColorPanel::stopHdrSample()
+{
+    if (m_sample && m_sample->active())
+        m_sample->stop();
+}
+
+void OutputColorPanel::buildDetails()
+{
+    auto* toggleCard = m_hdrSection->addChild<Card>(Card::Style::List);
+    m_disclosure = toggleCard->addChild<ListRow>();
+    m_disclosure->setName("display:color-toggle-details");
+    m_chevron = m_disclosure->addContent<TrailingIcon>("chevron-down", 16);
+    m_chevron->icon()->setOpacity(0.6);
+    m_details = m_hdrSection->addChild<ColumnLayout>();
+    m_details->setName("display:color-details");
+    m_details->setLayoutHints({.fillWidth = true});
+    m_details->setSpacing(metrics::controlSpacing);
+    m_disclosure->onClicked = [this] { setDetailsExpanded(!m_details->isVisible()); };
+    setDetailsExpanded(false);
 
     auto* values = m_details->addChild<Card>(Card::Style::List);
     m_encoding = values->addChild<InfoRow>(tr("Output encoding"));
@@ -184,19 +273,13 @@ void OutputColorPanel::buildDetails()
     m_effectiveWhite = values->addChild<InfoRow>(tr("Effective SDR reference white"));
     m_headroom = values->addChild<InfoRow>(tr("HDR target headroom"));
     m_headroom->setName("display:hdr-headroom");
-    m_dimRequested = values->addChild<InfoRow>(tr("Requested rendering gain"));
-    m_dimRequested->setName("display:dim-requested");
-    m_dimApplied = values->addChild<InfoRow>(tr("Applied rendering gain"));
-    m_dimApplied->setName("display:dim-effective");
-    m_dimSaved = values->addChild<InfoRow>(tr("Saved rendering gain"));
-    m_dimSaved->setName("display:dim-saved");
     m_detailReason = m_details->addChild<Footnote>();
 }
 
 void OutputColorPanel::setDetailsExpanded(bool expanded)
 {
     m_details->setVisible(expanded);
-    m_disclosure->setText(expanded ? tr("Hide display details") : tr("Display details and calibration"));
+    m_disclosure->setText(expanded ? tr("Hide HDR details") : tr("HDR details"));
     m_chevron->icon()->setIconName(expanded ? "chevron-up" : "chevron-down");
 }
 
@@ -234,6 +317,15 @@ void OutputColorPanel::buildComfortControls()
     m_dimReason->setName("display:dim-feedback");
     m_dimGroup->setVisible(false);
 
+    m_dimValues = m_dimGroup->addChild<Card>(Card::Style::List);
+    m_dimRequested = m_dimValues->addChild<InfoRow>(tr("Requested rendering gain"));
+    m_dimRequested->setName("display:dim-requested");
+    m_dimApplied = m_dimValues->addChild<InfoRow>(tr("Applied rendering gain"));
+    m_dimApplied->setName("display:dim-effective");
+    m_dimSaved = m_dimValues->addChild<InfoRow>(tr("Saved rendering gain"));
+    m_dimSaved->setName("display:dim-saved");
+    m_dimValues->setVisible(false);
+
     m_nightGroup = m_comfortSection->addChild<ColumnLayout>();
     m_nightGroup->setLayoutHints({.fillWidth = true});
     m_nightGroup->setSpacing(metrics::sectionLabelSpacing);
@@ -248,18 +340,27 @@ void OutputColorPanel::setNightLightAvailable(bool available)
 
 void OutputColorPanel::setOutputControlsEnabled(bool enabled)
 {
+    m_outputControlsEnabled = enabled;
+    if (!enabled)
+        stopHdrSample();
     m_colorSection->setEnabled(enabled);
+    m_hdrSection->setEnabled(enabled);
     m_dimGroup->setEnabled(enabled);
     // The session's Night Light card still follows its own service.
+    if (m_state)
+        updateSampleUi();
 }
 
 void OutputColorPanel::updateSections()
 {
-    m_colorSection->setVisible(m_state.has_value());
+    const bool overview = m_mode == Mode::Overview;
+    m_colorSection->setVisible(overview && m_state.has_value());
+    m_hdrSection->setVisible(!overview && m_state.has_value());
+    m_hdrEmpty->setVisible(!overview && !m_state.has_value());
     if (!m_state)
         m_dimGroup->setVisible(false);
-    m_comfortSection->setVisible(m_dimGroup->isVisible() || m_nightGroup->isVisible());
-    setVisible(m_colorSection->isVisible() || m_comfortSection->isVisible());
+    m_comfortSection->setVisible(overview && (m_dimGroup->isVisible() || m_nightGroup->isVisible()));
+    setVisible(!overview || m_colorSection->isVisible() || m_comfortSection->isVisible());
 }
 
 OutputColorPanel::~OutputColorPanel() = default;
@@ -272,6 +373,8 @@ void OutputColorPanel::selectOutput(
     if (id == m_selected && instance == m_instance && generation == m_generation
         && revision == m_revision)
         return;
+    if (m_sample && m_sample->active())
+        m_sample->stop(tr("The selected HDR display changed. The sample was closed."));
     const bool newOwner = instance != m_instance || !available;
     const bool changed = id != m_selected || newOwner;
     if (changed) {
@@ -352,6 +455,8 @@ void OutputColorPanel::presentSnapshot(std::optional<cutefish::display::OutputCo
     if (updateWhite)
         m_white->setText(std::to_string(m_state->white));
     render();
+    if (m_sample)
+        m_sample->colorRefreshed(sampleTarget());
 }
 
 bool OutputColorPanel::canEditTransport() const
@@ -372,6 +477,7 @@ void OutputColorPanel::render()
     const auto &s = *m_state;
     using cutefish::display::OutputPresentationRoute;
     const bool routeAvailable = canEditTransport();
+    const bool sampleActive = m_sample && m_sample->active();
     const bool sdrPresented = m_presentation ? m_presentation->route == OutputPresentationRoute::Sdr : !s.active;
     const bool hdrPresented = s.active && (!m_presentation || m_presentation->route == OutputPresentationRoute::HdrPq);
     // Switch shows the requested state; the separate status describes real presentation.
@@ -379,7 +485,7 @@ void OutputColorPanel::render()
     m_hdrCard->setVisible(s.supported || s.requested);
     m_hdr->setVisible(s.supported || s.requested);
     const bool blocked = s.status == "off" && !s.reason.empty();
-    m_hdr->setEnabled(routeAvailable && !m_waiting && ((s.supported && !blocked) || s.requested));
+    m_hdr->setEnabled(routeAvailable && !m_waiting && !sampleActive && ((s.supported && !blocked) || s.requested));
     std::string status = hdrPresented       ? tr("HDR is active.")
             : s.requested            ? tr("HDR requested; SDR output is active.")
             : s.status == "reverted" ? tr("HDR change reverted; SDR output is active.")
@@ -403,13 +509,21 @@ void OutputColorPanel::render()
         }
     }
     m_status->setText(status);
+    // Navigation describes the presented route, not merely the requested
+    // switch. Legacy replies use their original active flag.
+    m_hdrOpen->setValue(hdrPresented ? tr("HDR active")
+                        : s.requested ? tr("HDR requested")
+                        : s.supported && routeAvailable && !blocked ? tr("HDR off")
+                        : tr("HDR unavailable"));
     // Failures from a user action remain visible even with the disclosure closed.
     // A steady-state backend explanation belongs with the transport details.
     const std::string reason = s.reason.empty() ? "" : tr(s.reason.c_str());
     const std::string feedback = !m_dimFeedback && !m_error.empty() ? tr(m_error.c_str())
                                : s.status == "failed" || s.status == "reverted" ? reason : "";
-    m_feedback->setText(feedback);
-    m_feedback->setVisible(!feedback.empty());
+    m_hdrFeedback->setText(feedback);
+    m_hdrFeedback->setVisible(!feedback.empty());
+    m_feedback->setText(m_error.empty() || m_dimFeedback ? "" : tr(m_error.c_str()));
+    m_feedback->setVisible(!m_feedback->label()->text().empty());
     m_detailReason->setText(reason);
     m_detailReason->setVisible(!reason.empty() && reason != feedback);
     std::string encoding = s.encoding;
@@ -477,9 +591,9 @@ void OutputColorPanel::render()
     m_whiteRow->setVisible(s.supported);
     m_try->setVisible(s.supported);
     m_reset->setVisible(s.supported || s.requested || s.white != 203);
-    m_white->setEnabled(routeAvailable && s.supported && !m_waiting);
-    m_try->setEnabled(routeAvailable && s.supported && !m_waiting);
-    m_reset->setEnabled(routeAvailable && !m_waiting && (s.requested || s.white != 203));
+    m_white->setEnabled(routeAvailable && s.supported && !m_waiting && !sampleActive);
+    m_try->setEnabled(routeAvailable && s.supported && !m_waiting && !sampleActive);
+    m_reset->setEnabled(routeAvailable && !m_waiting && !sampleActive && (s.requested || s.white != 203));
 
     const auto& dim = m_softwareLuminance;
     const bool showDim = dim && (dim->selectable || dim->effectivePermille
@@ -499,12 +613,18 @@ void OutputColorPanel::render()
     m_dimReason->setText(m_dimFeedback && !m_error.empty() ? tr(m_error.c_str())
                         : showDim && !dimEditor ? tr(dim->reason.c_str()) : "");
     m_dimReason->setVisible(!m_dimReason->label()->text().empty());
-    m_dimGroup->setVisible(dimEditor || m_dimReason->isVisible());
+    // Keep gain diagnostics with software dimming, and show them only when
+    // a material discrepancy or non-presented request needs explanation.
+    const bool gainMismatch = showDim && (dim->requestedPermille != dim->confirmedPermille
+                     || !dim->effectivePermille || *dim->effectivePermille != dim->requestedPermille);
+    m_dimValues->setVisible(gainMismatch);
+    m_dimGroup->setVisible(dimEditor || m_dimReason->isVisible() || gainMismatch);
+    updateSampleUi();
     updateSections();
 }
 void OutputColorPanel::preview(bool hdr, int white)
 {
-    if (!canEditTransport() || m_waiting)
+    if (!canEditTransport() || m_waiting || (m_sample && m_sample->active()))
         return;
     m_dimFeedback = false;
     m_error.clear();

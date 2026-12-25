@@ -5,6 +5,8 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -68,6 +70,19 @@ public:
 
     // Opens a sub page of the current sidebar page.
     void pushPage(const std::string& id);
+
+    // Output identity is scoped to a compositor instance/topology. HDR history
+    // entries retain the exact target that was selected when they were opened.
+    struct DisplayTarget
+    {
+        std::string id, instance;
+        uint64_t generation = 0;
+        bool operator==(const DisplayTarget&) const = default;
+    };
+    const std::optional<DisplayTarget>& displaySelection() const { return m_displaySelection; }
+    void setDisplaySelection(std::optional<DisplayTarget> selection) { m_displaySelection = std::move(selection); }
+    std::optional<DisplayTarget> hdrTarget() const;
+
     void goBack();
     void goForward();
     bool canGoBack() const { return historyStep(-1) >= 0; }
@@ -84,6 +99,7 @@ private:
     {
         std::string page;
         std::string rootPage;
+        std::optional<DisplayTarget> displayTarget;
     };
 
     void navigate(const std::string& page, const std::string& rootPage);
@@ -102,6 +118,7 @@ private:
     Page* m_page = nullptr;
     std::vector<HistoryEntry> m_history;
     int m_historyIndex = -1;
+    std::optional<DisplayTarget> m_displaySelection;
     // Sidebar pages that are there, by id.
     std::vector<std::string> m_available;
     std::vector<std::unique_ptr<AvailabilityWatch>> m_watches;

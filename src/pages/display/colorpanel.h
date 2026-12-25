@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include <memory>
+#include <functional>
 #include "base/signal.h"
 #include "base/dbus.h"
 #include "cutefish/display/output_color.h"
 #include "cutefish/display/display_client.h"
 #include "widgets/card.h"
 #include "widgets/sections.h"
+#include "hdrsampletarget.h"
 
 namespace cutefish::ui {
 class Label;
@@ -23,17 +25,23 @@ class StandardButton;
 class SliderRow;
 class ListRow;
 class TrailingIcon;
+class NavigationItem;
+class HdrSampleSession;
 
 // Two visual sections share one preview owner. Night Light is session-wide:
 // DisplayPage supplies its controls and service independently of output color.
 class OutputColorPanel : public cutefish::ui::ColumnLayout {
 public:
+    enum class Mode { Overview, HdrPage };
     explicit OutputColorPanel(cutefish::display::DisplayClient* client = nullptr,
-                              cutefish::ui::Window* dialogParent = nullptr);
+                              cutefish::ui::Window* dialogParent = nullptr,
+                              Mode mode = Mode::Overview);
+    std::function<void()> onOpenHdr;
     ~OutputColorPanel() override;
     cutefish::ui::ColumnLayout* nightLightHost() const { return m_nightGroup; }
     void setNightLightAvailable(bool available);
     void setOutputControlsEnabled(bool enabled);
+    void stopHdrSample();
     void selectOutput(
         std::string id, std::string instance, uint64_t generation, uint64_t revision, bool available);
 
@@ -52,6 +60,9 @@ protected:
 
 private:
     void buildColorControls();
+    void buildHdrPage();
+    std::optional<HdrSampleTarget> sampleTarget() const;
+    void updateSampleUi();
     void buildDetails();
     void buildComfortControls();
     void setDetailsExpanded(bool expanded);
@@ -65,11 +76,12 @@ private:
     bool canEditTransport() const;
     bool canEditDim() const;
     bool matchesIccSelection(const cutefish::display::OutputColorState& expected) const;
+    const Mode m_mode;
     cutefish::display::DisplayClient* m_client;
     cutefish::ui::Window* m_dialogParent;
     cutefish::base::dbus::Proxy m_service;
     cutefish::base::dbus::Match m_colorChanged;
-    cutefish::base::Subscription m_finished;
+    cutefish::base::Subscription m_finished, m_sampleStateChanged;
     cutefish::base::dbus::PendingCall m_read;
     std::unique_ptr<cutefish::ui::FileChooser> m_chooser;
     std::optional<cutefish::display::OutputColorState> m_state;
@@ -82,10 +94,15 @@ private:
     std::string m_selected, m_instance, m_error;
     uint64_t m_generation = 0, m_revision = 0, m_query = 0, m_selectionEpoch = 0;
     bool m_waiting = false;
+    bool m_outputControlsEnabled = true;
+    std::unique_ptr<HdrSampleSession> m_sample;
     bool m_dimFeedback = false;
     Section *m_colorSection, *m_comfortSection;
-    Card *m_hdrCard, *m_calibration, *m_dimCard;
-    Footnote *m_feedback, *m_detailReason, *m_dimHelp, *m_dimReason;
+    Card *m_hdrCard, *m_calibration, *m_dimCard, *m_dimValues;
+    NoteCard *m_hdrEmpty;
+    cutefish::ui::ColumnLayout *m_hdrSection;
+    NavigationItem *m_hdrOpen;
+    Footnote *m_feedback, *m_hdrFeedback, *m_detailReason, *m_dimHelp, *m_dimReason;
     Card *m_profileCard;
     ListRow *m_profileRow;
     Footnote *m_profileNote;
@@ -105,6 +122,8 @@ private:
     cutefish::ui::TextField *m_white;
     StandardButton *m_try;
     StandardButton *m_reset;
+    StandardButton *m_sampleOpen, *m_sampleClose;
+    Footnote *m_sampleHelp;
     cutefish::ui::RowComboBox *m_profilePicker;
     InfoRow *m_dimRequested;
     InfoRow *m_dimApplied;

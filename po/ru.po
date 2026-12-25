@@ -3475,3 +3475,99 @@ msgstr "По расписанию"
 #: src/pages/display/displaypage.cpp
 msgid "Disabled"
 msgstr "Выключен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR information is unavailable for this display."
+msgstr "Сведения о HDR для этого экрана недоступны."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR details"
+msgstr "Сведения о HDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Hide HDR details"
+msgstr "Скрыть сведения о HDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR active"
+msgstr "HDR включён"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested"
+msgstr "HDR запрошен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR off"
+msgstr "HDR выключен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR unavailable"
+msgstr "HDR недоступен"
+
+#: src/pages/display/hdrpage.cpp
+msgid "Choose a display in Display settings first."
+msgstr "Сначала выберите экран в настройках дисплея."
+
+#: src/pages/display/hdrpage.cpp
+msgid "Choose a display"
+msgstr "Выбрать экран"
+
+#: src/pages/display/hdrpage.cpp
+msgid "Reading display settings…"
+msgstr "Чтение настроек дисплея…"
+
+#: src/pages/display/hdrpage.cpp
+msgid "The selected display changed. Choose a display again."
+msgstr "Выбранный экран изменился. Выберите экран заново."
+
+#: src/window/pagelist.cpp
+msgid "HDR"
+msgstr "HDR"
+
+#: src/window/pagelist.cpp
+msgid "high dynamic range, HDR, SDR reference white, luminance"
+msgstr "расширенный динамический диапазон, HDR, опорный белый SDR, яркость"
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR reference white (80–400 cd/m²)"
+msgstr "Опорный белый SDR (80–400 кд/м²)"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Show HDR sample"
+msgstr "Показать HDR-образец"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Close HDR sample"
+msgstr "Закрыть HDR-образец"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR sample viewer is unavailable in this installation."
+msgstr "Просмотр HDR-образца недоступен в этой установке."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Press Esc or click the sample to close it."
+msgstr "Нажмите Esc или щёлкните по образцу, чтобы закрыть его."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Static PQ HDR sample, not a measurement. Night Light and software dimming may affect its appearance; turn them off temporarily if needed."
+msgstr "Статический образец PQ HDR, не измерение. При необходимости временно отключите ночной свет и программное затемнение: они влияют на изображение."
+
+#: src/pages/display/colorpanel.cpp
+msgid "The sample requires confirmed HDR, no display mirroring, and settled display settings."
+msgstr "Для просмотра нужны подтверждённый HDR, отсутствие дублирования экрана и применённые настройки."
+
+#: src/pages/display/colorpanel.cpp
+msgid "The selected HDR display changed. The sample was closed."
+msgstr "Выбранный HDR-экран изменился. Образец закрыт."
+
+#: src/pages/display/hdrsample.cpp
+msgid "The HDR sample timed out."
+msgstr "Время просмотра HDR-образца истекло."
+
+#: src/pages/display/hdrsample.cpp
+msgid "The HDR sample could not be shown safely."
+msgstr "Безопасный показ HDR-образца невозможен."
+
+#: src/pages/display/hdrsample.cpp
+msgid "Could not start the HDR sample viewer."
+msgstr "Не удалось запустить просмотр HDR-образца."
