@@ -3337,3 +3337,35 @@ msgstr ""
 #: src/pages/display/displaypage.cpp
 msgid "Night Light follows one schedule for the whole session."
 msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Keep current setting"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Default (no profile)"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Default"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Custom profile"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR color profile"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Dims the image on the selected display without changing its brightness setting. 100% means no dimming."
+msgstr ""
+
+#: src/pages/display/displaypage.cpp
+msgid "Scheduled"
+msgstr ""
+
+#: src/pages/display/displaypage.cpp
+msgid "Disabled"
+msgstr ""

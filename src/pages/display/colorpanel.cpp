@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <utility>
 #include "base/i18n.h"
 #include "cutefish/display/icc_file.h"
 #include "ui/file_chooser.h"
@@ -10,6 +11,8 @@
 #include "widgets/sliderrow.h"
 #include "ui/label.h"
 #include "ui/icon.h"
+#include "ui/keys.h"
+#include "ui/row_combo_box.h"
 #include "widgets/metrics.h"
 #include "ui/text_field.h"
 #include "widgets/listrow.h"
@@ -27,6 +30,42 @@ std::string gainText(int gain)
         value += "." + std::to_string(gain % 10);
     return format(tr("{n}%"), {{"n", value}});
 }
+// Native drop-down with actions rather than a fabricated profile catalog.
+// The action indices are invariant: a service update while a menu is open
+// cannot reinterpret a menu item. Snapshot the selected output on opening.
+class ProfileComboBox final : public RowComboBox
+{
+public:
+    enum Choice { KeepCurrent, Default, Import };
+
+    ProfileComboBox()
+        : RowComboBox(std::vector<std::string>{tr("Keep current setting"),
+                                               tr("Default (no profile)"),
+                                               tr("Choose file…")})
+    {}
+
+    std::function<void()> onMenuRequested;
+
+protected:
+    void pointerPress(const PointerEvent& event) override
+    {
+        if (event.button == MouseButton::Left && onMenuRequested)
+            onMenuRequested();
+        RowComboBox::pointerPress(event);
+    }
+    bool keyPress(const KeyEvent& event) override
+    {
+        switch (event.key) {
+        case key::Down: case key::Up: case key::Space: case key::Return: case key::KeypadEnter:
+            if (onMenuRequested)
+                onMenuRequested();
+            break;
+        default: break;
+        }
+        return RowComboBox::keyPress(event);
+    }
+};
+
 }
 OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Window* dialogParent)
     : m_client(client), m_dialogParent(dialogParent), m_service(base::dbus::Connection::session(), "org.cutefish.DisplayConfig",
@@ -63,15 +102,34 @@ void OutputColorPanel::buildColorControls()
     m_profileGroup = m_colorSection->addChild<ColumnLayout>();
     m_profileGroup->setLayoutHints({.fillWidth = true});
     m_profileGroup->setSpacing(metrics::controlSpacing);
-    auto* profile = m_profileGroup->addChild<Card>(Card::Style::List);
-    m_icc = profile->addChild<InfoRow>(tr("SDR display profile"));
+    m_profileCard = m_profileGroup->addChild<Card>(Card::Style::List);
+    m_icc = m_profileCard->addChild<InfoRow>(tr("SDR color profile"));
     m_icc->setName("display:sdr-icc");
-    m_chooseIcc = m_profileGroup->addChild<StandardButton>(tr("Choose profile…"));
-    m_chooseIcc->setName("display:icc-choose");
-    m_clearIcc = m_profileGroup->addChild<StandardButton>(tr("Remove profile"));
-    m_clearIcc->setName("display:icc-clear");
-    m_chooseIcc->onClicked = [this] { chooseProfile(); };
-    m_clearIcc->onClicked = [this] { clearProfile(); };
+    m_profileRow = m_profileCard->addChild<ListRow>(tr("SDR color profile"));
+    m_profileRow->setInteractive(false);
+    auto* picker = m_profileRow->addContent<ProfileComboBox>();
+    m_profilePicker = picker;
+    m_profilePicker->setName("display:icc-profile");
+    m_profileNote = m_profileGroup->addChild<Footnote>();
+    picker->onMenuRequested = [this] {
+        m_iccMenuSelection = m_state;
+        m_iccMenuEpoch = m_selectionEpoch;
+    };
+    picker->onActivated = [this](int choice) {
+        // RowComboBox selects the action item; always restore the model's
+        // actual value, including cancellation, failed input and stale menus.
+        const auto expected = std::exchange(m_iccMenuSelection, std::nullopt);
+        render();
+        if (choice == ProfileComboBox::KeepCurrent)
+            return;
+        if (!expected || m_iccMenuEpoch != m_selectionEpoch
+            || !matchesIccSelection(*expected) || !m_profilePicker->isEnabled())
+            return;
+        if (choice == ProfileComboBox::Default)
+            clearProfile();
+        else if (choice == ProfileComboBox::Import)
+            chooseProfile();
+    };
     m_hdr->onToggled = [this](bool enabled) {
         if (m_state)
             preview(enabled, m_state->white);
@@ -171,7 +229,7 @@ void OutputColorPanel::buildComfortControls()
     };
     m_dimPreview->onClicked = [this] { previewDim(); };
     m_dimHelp = m_dimGroup->addChild<Footnote>(tr(
-        "Dims the image on the selected display without changing its backlight. 100% leaves it unchanged."));
+        "Dims the image on the selected display without changing its brightness setting. 100% means no dimming."));
     m_dimReason = m_dimGroup->addChild<Footnote>();
     m_dimReason->setName("display:dim-feedback");
     m_dimGroup->setVisible(false);
@@ -401,13 +459,20 @@ void OutputColorPanel::render()
     }
     if (profile.empty() && sdrPresented && s.iccSelectable)
         profile = tr("Not configured");
-    m_icc->setValue(profile);
-    const bool iccSelectable = sdrPresented && s.iccSelectable;
+    const bool iccSelectable = sdrPresented && s.iccSelectable
+                               && !(s.sdrIcc && s.sdrIcc->previewing);
+    const bool configuredProfile = s.sdrIcc && s.sdrIcc->configured;
+    // Never invent a profile name or enumerate unknown files. The compositor
+    // exposes an assignment and presentation state, not a profile catalog.
+    m_icc->setValue(iccSelectable ? "" : profile);
     m_profileGroup->setVisible(!profile.empty() || iccSelectable);
-    m_chooseIcc->setVisible(iccSelectable);
-    m_chooseIcc->setEnabled(iccSelectable && !m_waiting);
-    m_clearIcc->setVisible(iccSelectable && s.sdrIcc && s.sdrIcc->configured);
-    m_clearIcc->setEnabled(iccSelectable && !m_waiting);
+    m_profileRow->setVisible(iccSelectable);
+    m_profilePicker->setVisible(iccSelectable);
+    m_profilePicker->setEnabled(iccSelectable && !m_waiting);
+    m_profilePicker->setCurrentIndex(configuredProfile ? ProfileComboBox::KeepCurrent : ProfileComboBox::Default);
+    m_profilePicker->setDisplayText(configuredProfile ? tr("Custom profile") : tr("Default"));
+    m_profileNote->setText(iccSelectable && configuredProfile && s.sdrIcc && !s.sdrIcc->active ? profile : "");
+    m_profileNote->setVisible(!m_profileNote->label()->text().empty());
     m_calibration->setVisible(s.supported);
     m_whiteRow->setVisible(s.supported);
     m_try->setVisible(s.supported);
@@ -457,6 +522,7 @@ void OutputColorPanel::submitPreview(const cutefish::display::OutputColorState &
 bool OutputColorPanel::matchesIccSelection(const cutefish::display::OutputColorState& expected) const
 {
     return expected.iccSelectable && m_state && m_state->iccSelectable && !m_state->active && !m_waiting
+           && !(m_state->sdrIcc && m_state->sdrIcc->previewing)
            && (!m_presentation || m_presentation->route == cutefish::display::OutputPresentationRoute::Sdr)
            && expected.instance == m_state->instance && expected.generation == m_state->generation
            && expected.revision == m_state->revision && expected.id == m_state->id;

@@ -25,7 +25,9 @@
 #include "ui/keys.h"
 #include "ui/scroll_view.h"
 #include "ui/segmented_control.h"
+#include "ui/switch.h"
 #include "ui/test_input.h"
+#include "widgets/listrow.h"
 #include "widgets/rowcombobox.h"
 
 using namespace cutefish;
@@ -83,6 +85,7 @@ public:
     std::vector<bool> previews() const { return locked(m_previews); }
     std::vector<std::string> confirmed() const { return locked(m_confirmed); }
     int32_t schedule() const { return locked(m_schedule); }
+    bool nightEnabled() const { return locked(m_nightEnabled); }
     std::vector<std::string> brightnessDisplays() const { return locked(m_brightnessDisplays); }
 
 private:
@@ -275,10 +278,9 @@ private:
         display.publish();
         m_owned = bus->requestName("org.cutefish.DisplayConfig");
 
-        bool enabled = false;
         bool nightAvailable = true;
         dbus::Object nightLight(services.get(), "/org/cutefish/Services/NightLight", "org.cutefish.Services.NightLight");
-        nightLight.addProperty("enabled", [&] { return enabled; });
+        nightLight.addProperty("enabled", [this] { return locked(m_nightEnabled); });
         nightLight.addProperty("temperature", [] { return 0.5; });
         nightLight.addProperty("schedule", [this] { return locked(m_schedule); });
         nightLight.addProperty("customStart", [] { return int32_t(18 * 60); });
@@ -291,7 +293,10 @@ private:
         nightLight.addProperty("sunset", [] { return int32_t(18 * 60 + 30); });
         nightLight.addProperty("sunrise", [] { return int32_t(6 * 60 + 15); });
         nightLight.addMethod("setEnabled", [&](bool value) {
-            enabled = value;
+            {
+                std::lock_guard lock(m_mutex);
+                m_nightEnabled = value;
+            }
             nightLight.emitSignal("enabledChanged", value);
         });
         nightLight.addMethod("setSchedule", [&](int32_t value) {
@@ -336,6 +341,7 @@ private:
     std::vector<std::vector<Placement>> m_placements;
     std::vector<std::string> m_confirmed;
     int32_t m_schedule = 0;
+    bool m_nightEnabled = false;
     std::vector<std::string> m_brightnessDisplays;
 };
 
@@ -427,17 +433,73 @@ TEST_F(DisplayPageTest, ResolutionWaitsForConfirmation)
 
 TEST_F(DisplayPageTest, NightLightScheduleRows)
 {
-    ASSERT_TRUE(waitFor([this] { return driver().shows("display:nightlight"); }));
-    EXPECT_FALSE(driver().shows("display:sunset"));
-    EXPECT_FALSE(driver().shows("display:from"));
-    choose("display:schedule", "Sunset to sunrise");
-    ASSERT_TRUE(waitFor([this] { return services->schedule() == 1 && driver().shows("display:sunset"); }));
+    ASSERT_TRUE(waitFor([this] { return driver().shows("display:nightlight-open"); }));
+    EXPECT_FALSE(driver().shows("display:schedule"));
+    EXPECT_EQ(driver().dialog(), nullptr);
+    const auto open = [&] {
+        EXPECT_TRUE(scrollTo(driver(), "page:display", "display:nightlight-open"));
+        EXPECT_TRUE(driver().click("display:nightlight-open"));
+        if (!waitFor([&] { return driver().dialog() != nullptr; }))
+            return std::unique_ptr<TestDriver>{};
+        return scenario->dialog();
+    };
+    auto dialog = open();
+    ASSERT_TRUE(dialog);
+    EXPECT_FALSE(dialog->shows("display:sunset"));
+    EXPECT_FALSE(dialog->shows("display:from"));
+    // SwitchRow labels do not themselves consume a click. Focus the native
+    // switch and use the same keyboard activation available in the dialog.
+    auto* control = dialog->find("display:nightlight-switch");
+    ASSERT_TRUE(control);
+    auto* toggle = dynamic_cast<Switch*>(control);
+    if (auto* row = dynamic_cast<SwitchRow*>(control))
+        toggle = row->control();
+    ASSERT_TRUE(toggle);
+    EXPECT_FALSE(toggle->isChecked());
+    toggle->setFocus();
+    dialog->typeKey(key::Space);
+    ASSERT_TRUE(waitFor([this] { return services->nightEnabled(); }));
+
+    const auto chooseSchedule = [&](const char* item) {
+        ASSERT_TRUE(dialog->click("display:schedule"));
+        ASSERT_TRUE(dialog->choosePopupItem(item));
+    };
+    chooseSchedule("Sunset to sunrise");
+    ASSERT_TRUE(waitFor([&] { return services->schedule() == 1 && dialog->shows("display:sunset"); }));
     // Sunset 18:30 in the session's short time format.
-    const std::vector<std::string> sunset = driver().texts("display:sunset");
+    const std::vector<std::string> sunset = dialog->texts("display:sunset");
     EXPECT_TRUE(std::any_of(sunset.begin(), sunset.end(),
                             [](const std::string& text) { return text.find("30") != std::string::npos; }));
-    choose("display:schedule", "Custom");
-    ASSERT_TRUE(waitFor([this] { return driver().shows("display:from") && !driver().shows("display:sunset"); }));
+    chooseSchedule("Custom");
+    ASSERT_TRUE(waitFor([&] {
+        return services->schedule() == 2 && dialog->shows("display:from") && !dialog->shows("display:sunset");
+    }));
+    ASSERT_TRUE(dialog->click("display:nightlight-done"));
+    dialog.reset();
+    ASSERT_TRUE(waitFor([&] { return driver().dialog() == nullptr; }));
+    EXPECT_FALSE(driver().shows("display:schedule"));
+
+    // Reopening must create a valid dialog again, showing the saved service
+    // state rather than a stale default or a second Night Light policy.
+    dialog = open();
+    ASSERT_TRUE(dialog);
+    EXPECT_TRUE(dialog->shows("display:from"));
+    EXPECT_FALSE(dialog->shows("display:sunset"));
+    auto* schedule = dialog->find<settings::RowComboBox>("display:schedule");
+    ASSERT_TRUE(schedule);
+    EXPECT_EQ(schedule->currentText(), "Custom");
+    auto* reopenedControl = dialog->find("display:nightlight-switch");
+    ASSERT_TRUE(reopenedControl);
+    auto* reopenedToggle = dynamic_cast<Switch*>(reopenedControl);
+    if (auto* row = dynamic_cast<SwitchRow*>(reopenedControl))
+        reopenedToggle = row->control();
+    ASSERT_TRUE(reopenedToggle);
+    EXPECT_TRUE(reopenedToggle->isChecked());
+    dialog->typeKey(key::Escape);
+    dialog.reset();
+    ASSERT_TRUE(waitFor([&] { return driver().dialog() == nullptr; }));
+    EXPECT_EQ(services->schedule(), 2);
+    EXPECT_TRUE(services->nightEnabled());
 }
 
 TEST(DisplaySections, LegacyOutputAndSessionNightLightHaveIndependentAvailability)
@@ -453,11 +515,20 @@ TEST(DisplaySections, LegacyOutputAndSessionNightLightHaveIndependentAvailabilit
     EXPECT_TRUE(driver.shows("display:comfort-section"));
     services.unplugLast();
     ASSERT_TRUE(waitFor([&] { return !driver.shows("display:screen-section"); }));
-    EXPECT_TRUE(driver.shows("display:nightlight")); // Not tied to output count or color-service availability.
+    EXPECT_TRUE(driver.shows("display:nightlight-open")); // Not tied to output count or color-service availability.
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:nightlight-open"));
+    ASSERT_TRUE(driver.click("display:nightlight-open"));
+    ASSERT_TRUE(waitFor([&] { return driver.dialog() != nullptr; }));
+    auto dialog = scenario.dialog();
+    ASSERT_TRUE(dialog);
+    EXPECT_TRUE(dialog->shows("display:schedule"));
+    ASSERT_TRUE(dialog->click("display:nightlight-done"));
+    dialog.reset();
+    ASSERT_TRUE(waitFor([&] { return driver.dialog() == nullptr; }));
     services.setNightAvailable(false);
     ASSERT_TRUE(waitFor([&] { return !driver.shows("display:comfort-section"); }));
     services.setNightAvailable(true);
-    ASSERT_TRUE(waitFor([&] { return driver.shows("display:comfort-section") && driver.shows("display:schedule"); }));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:comfort-section") && driver.shows("display:nightlight-open"); }));
 }
 
 TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
@@ -476,9 +547,13 @@ TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
     EXPECT_TRUE(inSection("display:resolution", "display:screen-section"));
     EXPECT_TRUE(inSection("display:brightness", "display:screen-section"));
     EXPECT_TRUE(inSection("display:hdr-switch", "display:color-section"));
-    EXPECT_TRUE(inSection("display:icc-choose", "display:color-section"));
+    EXPECT_TRUE(inSection("display:icc-profile", "display:color-section"));
     EXPECT_TRUE(inSection("display:dim-slider", "display:comfort-section"));
-    EXPECT_TRUE(inSection("display:schedule", "display:comfort-section"));
+    EXPECT_TRUE(inSection("display:nightlight-open", "display:comfort-section"));
+    EXPECT_FALSE(driver.shows("display:schedule"));
+    EXPECT_TRUE(driver.shows("display:icc-profile"));
+    EXPECT_FALSE(driver.shows("display:icc-choose"));
+    EXPECT_FALSE(driver.shows("display:icc-clear"));
     EXPECT_FALSE(driver.shows("display:configured-transport"));
     EXPECT_FALSE(driver.shows("display:color-details"));
 
@@ -497,6 +572,17 @@ TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
     capture("display:screen-section", "screen.png");
     capture("display:color-section", "color.png");
     capture("display:comfort-section", "comfort.png");
+    if (const char* dir = std::getenv("MEDUSA_SETTINGS_CAPTURE_DIR")) {
+        ASSERT_TRUE(scrollTo(driver, "page:display", "display:nightlight-open"));
+        ASSERT_TRUE(driver.click("display:nightlight-open"));
+        ASSERT_TRUE(waitFor([&] { return driver.dialog() != nullptr; }));
+        auto dialog = scenario.dialog();
+        ASSERT_TRUE(dialog);
+        EXPECT_TRUE(dialog->window().grab().savePng((std::filesystem::path(dir) / "nightlight-dialog.png").string()));
+        ASSERT_TRUE(dialog->click("display:nightlight-done"));
+        dialog.reset();
+        ASSERT_TRUE(waitFor([&] { return driver.dialog() == nullptr; }));
+    }
 
     ASSERT_TRUE(scrollTo(driver, "page:display", "display:color-toggle-details"));
     ASSERT_TRUE(driver.click("display:color-toggle-details"));
@@ -520,13 +606,13 @@ TEST(DisplaySections, SwitchingOutputDoesNotLeaveStaleColorOrDimmingControls)
     ASSERT_TRUE(services.owned());
     Scenario scenario("display");
     auto& driver = scenario.driver;
-    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-choose") && driver.shows("display:dim-slider"); }));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-profile") && driver.shows("display:dim-slider"); }));
     ASSERT_TRUE(driver.chooseSegment("display:tabs", 1));
     ASSERT_TRUE(waitFor([&] { return !driver.shows("display:color-section") && !driver.shows("display:dim-group"); }));
     EXPECT_TRUE(driver.shows("display:comfort-section"));
     EXPECT_TRUE(driver.shows("display:nightlight"));
     ASSERT_TRUE(driver.chooseSegment("display:tabs", 0));
-    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-choose") && driver.shows("display:dim-slider"); }));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:icc-profile") && driver.shows("display:dim-slider"); }));
     services.setNightAvailable(false);
     ASSERT_TRUE(waitFor([&] { return !driver.shows("display:nightlight"); }));
     EXPECT_TRUE(driver.shows("display:comfort-section"));

@@ -3097,7 +3097,7 @@ msgstr "Целевая пиковая яркость HDR"
 
 #: src/pages/display/colorpanel.cpp
 msgid "Effective SDR reference white"
-msgstr "Фактическая яркость белого SDR"
+msgstr "Эффективная опорная яркость белого SDR"
 
 #: src/pages/display/colorpanel.cpp
 msgid "SDR reference white (cd/m²)"
@@ -3443,3 +3443,35 @@ msgstr "Затемняет изображение на выбранном экр
 #: src/pages/display/displaypage.cpp
 msgid "Night Light follows one schedule for the whole session."
 msgstr "Расписание ночного света общее для всех экранов в сеансе."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Keep current setting"
+msgstr "Оставить текущий профиль"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Default (no profile)"
+msgstr "По умолчанию (без профиля)"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Default"
+msgstr "По умолчанию"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Custom profile"
+msgstr "Пользовательский"
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR color profile"
+msgstr "Цветовой профиль SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Dims the image on the selected display without changing its brightness setting. 100% means no dimming."
+msgstr "Затемняет изображение на выбранном экране, не меняя настройку яркости. 100% — без затемнения."
+
+#: src/pages/display/displaypage.cpp
+msgid "Scheduled"
+msgstr "По расписанию"
+
+#: src/pages/display/displaypage.cpp
+msgid "Disabled"
+msgstr "Выключен"

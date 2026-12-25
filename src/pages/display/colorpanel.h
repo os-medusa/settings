@@ -13,6 +13,7 @@ class Label;
 class TextField;
 class FileChooser;
 class Window;
+class RowComboBox;
 }
 namespace settings {
 class SwitchRow;
@@ -72,6 +73,9 @@ private:
     cutefish::base::dbus::PendingCall m_read;
     std::unique_ptr<cutefish::ui::FileChooser> m_chooser;
     std::optional<cutefish::display::OutputColorState> m_state;
+    // Menu actions stay bound to the output and revision that opened them.
+    std::optional<cutefish::display::OutputColorState> m_iccMenuSelection;
+    uint64_t m_iccMenuEpoch = 0;
     std::optional<cutefish::display::OutputPresentationState> m_presentation;
     std::optional<cutefish::display::SoftwareLuminanceState> m_softwareLuminance;
     int m_dimDraft = 1000;
@@ -82,6 +86,9 @@ private:
     Section *m_colorSection, *m_comfortSection;
     Card *m_hdrCard, *m_calibration, *m_dimCard;
     Footnote *m_feedback, *m_detailReason, *m_dimHelp, *m_dimReason;
+    Card *m_profileCard;
+    ListRow *m_profileRow;
+    Footnote *m_profileNote;
     cutefish::ui::ColumnLayout *m_profileGroup, *m_details, *m_dimGroup, *m_nightGroup;
     ListRow *m_disclosure;
     TrailingIcon *m_chevron;
@@ -98,8 +105,7 @@ private:
     cutefish::ui::TextField *m_white;
     StandardButton *m_try;
     StandardButton *m_reset;
-    StandardButton *m_chooseIcc;
-    StandardButton *m_clearIcc;
+    cutefish::ui::RowComboBox *m_profilePicker;
     InfoRow *m_dimRequested;
     InfoRow *m_dimApplied;
     InfoRow *m_dimSaved;

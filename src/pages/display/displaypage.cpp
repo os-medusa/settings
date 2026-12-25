@@ -28,6 +28,7 @@
 #include "ui/switch.h"
 #include "ui/text_field.h"
 #include "widgets/card.h"
+#include "widgets/formdialog.h"
 #include "widgets/listrow.h"
 #include "widgets/metrics.h"
 #include "widgets/rowcombobox.h"
@@ -279,6 +280,7 @@ public:
     ~DisplayPage() override
     {
         m_subscriptions.clear();
+        finishNightLightEdit();
     }
 
 private:
@@ -450,18 +452,47 @@ private:
         auto* host = m_colorPanel->nightLightHost();
         m_nightCard = host->addChild<Card>(Card::Style::List);
         m_nightCard->setName("display:nightlight");
-        m_nightSwitch = m_nightCard->addChild<SwitchRow>(tr("Night Light"));
-        host->addChild<Footnote>(tr("Night Light follows one schedule for the whole session."));
+        m_nightOpen = m_nightCard->addChild<NavigationItem>(tr("Night Light"));
+        m_nightOpen->setName("display:nightlight-open");
+        m_nightOpen->onClicked = [this] { openNightLight(); };
+    }
+
+    void finishNightLightEdit()
+    {
+        // Closing (including Escape or a lost service) must not leave a tint
+        // preview running. Flush a final temperature only while still valid.
+        if (m_temperatureTimer.isActive()) {
+            m_temperatureTimer.stop();
+            if (m_nightLight.loaded() && m_nightLight.available())
+                m_nightLight.setTemperature(m_pendingTemperature);
+        }
+        m_nightLight.setPreview(false);
+    }
+
+    void openNightLight()
+    {
+        if (!m_nightLight.loaded() || !m_nightLight.available()
+            || (m_nightDialog && m_nightDialog->isOpen()))
+            return;
+        m_nightDialog = std::make_unique<FormDialog>(settingsWindow(), tr("Night Light"), 440);
+        auto* controls = m_nightDialog->content()->addChild<Card>(Card::Style::List);
+        m_nightSwitch = controls->addChild<SwitchRow>(tr("Night Light"));
+        m_nightSwitch->setName("display:nightlight-switch");
         m_nightSwitch->onToggled = [this](bool checked) { m_nightLight.setEnabled(checked); };
 
-        m_temperature = m_nightCard->addChild<SliderRow>(tr("Color temperature"));
+        m_temperature = controls->addChild<SliderRow>(tr("Color temperature"));
+        m_temperature->setName("display:nightlight-temperature");
         m_temperature->setCaptions(tr("Less warm"), tr("More warm"));
         m_temperature->setRange(0, 1);
         m_temperature->onMoved = [this](double value) {
-            m_pendingTemperature = value;
-            m_temperatureTimer.start();
+            if (m_nightDialog && m_nightDialog->isOpen() && m_nightLight.available()) {
+                m_pendingTemperature = value;
+                m_temperatureTimer.start();
+            }
         };
         m_temperature->onPressedChanged = [this] {
+            if (!m_nightDialog || !m_nightDialog->isOpen() || !m_nightLight.available())
+                return;
             const bool pressed = m_temperature->isPressed();
             // The last move goes out before the preview ends, or it would only be saved.
             if (!pressed && m_temperatureTimer.isActive()) {
@@ -471,28 +502,36 @@ private:
             m_nightLight.setPreview(pressed);
         };
 
-        m_schedule = m_nightCard->addChild<ComboRow>(tr("Schedule"))->control();
+        m_schedule = controls->addChild<ComboRow>(tr("Schedule"))->control();
         m_schedule->setItems(std::vector<std::string>{tr("Never"), tr("Sunset to sunrise"), tr("Custom")});
         m_schedule->setName("display:schedule");
         m_schedule->onActivated = [this](int index) { m_nightLight.setSchedule(index); };
 
-        m_sunsetRow = m_nightCard->addChild<ListRow>(tr("Sunset"));
+        m_sunsetRow = controls->addChild<ListRow>(tr("Sunset"));
         m_sunsetRow->setName("display:sunset");
         m_sunsetRow->setInteractive(false);
         m_sunset = m_sunsetRow->addContent<SecondaryLabel>();
-        m_sunriseRow = m_nightCard->addChild<ListRow>(tr("Sunrise"));
+        m_sunriseRow = controls->addChild<ListRow>(tr("Sunrise"));
         m_sunriseRow->setInteractive(false);
         m_sunrise = m_sunriseRow->addContent<SecondaryLabel>();
 
-        m_fromRow = m_nightCard->addChild<ListRow>(tr("From"));
+        m_fromRow = controls->addChild<ListRow>(tr("From"));
         m_fromRow->setName("display:from");
         m_fromRow->setInteractive(false);
         m_from = m_fromRow->addContent<TimeComboBox>();
         m_from->onPicked = [this](int minutes) { m_nightLight.setCustomStart(minutes); };
-        m_toRow = m_nightCard->addChild<ListRow>(tr("To"));
+        m_toRow = controls->addChild<ListRow>(tr("To"));
         m_toRow->setInteractive(false);
         m_to = m_toRow->addContent<TimeComboBox>();
         m_to->onPicked = [this](int minutes) { m_nightLight.setCustomEnd(minutes); };
+        m_nightDialog->content()->addChild<Footnote>(
+            tr("Night Light follows one schedule for the whole session."));
+        auto* done = m_nightDialog->addButtonRow()->addChild<DialogButton>(tr("Done"), true);
+        done->setName("display:nightlight-done");
+        done->onClicked = [this] { m_nightDialog->requestClose(); };
+        m_nightDialog->onClosed = [this] { finishNightLightEdit(); };
+        updateNightLight();
+        m_nightDialog->show();
     }
 
     void updateScreens()
@@ -640,6 +679,16 @@ private:
         m_colorPanel->setNightLightAvailable(m_nightLight.available());
         m_nightCard->setVisible(m_nightLight.available());
         m_nightCard->setEnabled(m_nightLight.loaded());
+        const bool scheduled = m_nightLight.schedule() == NightLight::SunsetToSunrise
+                               || m_nightLight.schedule() == NightLight::Custom;
+        m_nightOpen->setValue(!m_nightLight.loaded() ? "" : m_nightLight.enabled() ? tr("Enabled")
+                              : scheduled ? tr("Scheduled") : tr("Disabled"));
+        if (!m_nightDialog || !m_nightDialog->isOpen())
+            return;
+        if (!m_nightLight.loaded() || !m_nightLight.available()) {
+            m_nightDialog->requestClose();
+            return;
+        }
         m_nightSwitch->setChecked(m_nightLight.enabled());
         m_temperature->setValue(m_nightLight.temperature());
         m_schedule->setCurrentIndex(m_nightLight.schedule());
@@ -686,6 +735,8 @@ private:
     Card* m_errorCard;
     Label* m_error;
     Card* m_nightCard;
+    NavigationItem* m_nightOpen;
+    std::unique_ptr<FormDialog> m_nightDialog;
     SwitchRow* m_nightSwitch;
     SliderRow* m_temperature;
     RowComboBox* m_schedule;

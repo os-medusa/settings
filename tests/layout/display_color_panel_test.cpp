@@ -9,6 +9,8 @@
 #include "ui/keys.h"
 #include "ui/label.h"
 #include "ui/test_input.h"
+#include "ui/test_driver.h"
+#include "ui/row_combo_box.h"
 #include "ui/text_field.h"
 #include "ui/slider.h"
 #include "widgets/sliderrow.h"
@@ -171,20 +173,23 @@ TEST(DisplayColorPanel, HidesNewDiagnosticsAndControlsWithoutSupportingState)
 
 TEST(DisplayColorPanel, IccChooserRequiresCapabilityAndFileBelongsToOriginalSelection)
 {
-    TestPanel panel;
-    auto *choose = findView<settings::StandardButton>(&panel, "display:icc-choose");
-    auto *clear = findView<settings::StandardButton>(&panel, "display:icc-clear");
-    ASSERT_TRUE(choose && clear);
+    Window window;
+    auto owned = std::make_unique<TestPanel>();
+    auto& panel = *owned;
+    window.setContentView(std::move(owned));
+    window.resize({520, 500});
+    window.show();
+    TestDriver driver(window, [](const std::string& message) { ADD_FAILURE() << message; });
+    auto *choose = findView<RowComboBox>(&panel, "display:icc-profile");
+    ASSERT_TRUE(choose);
     cutefish::display::OutputColorState s;
     s.id = "A"; s.instance = "instance"; s.generation = 2; s.revision = 5;
     panel.present(s);
     EXPECT_FALSE(choose->isVisible());
-    EXPECT_FALSE(clear->isVisible());
     s.iccSelectable = true;
     s.sdrIcc = cutefish::display::SdrIccState{false,false,"Not configured"};
     panel.present(s);
     EXPECT_TRUE(choose->isVisible());
-    EXPECT_FALSE(clear->isVisible());
     char pattern[] = "/tmp/cutefish-settings-icc-XXXXXX";
     auto fd = cutefish::base::dbus::UnixFd::adopt(mkstemp(pattern));
     ASSERT_TRUE(fd.isValid());
@@ -210,11 +215,30 @@ TEST(DisplayColorPanel, IccChooserRequiresCapabilityAndFileBelongsToOriginalSele
     panel.complete(true,"");
     s.sdrIcc = cutefish::display::SdrIccState{true,true,"Active"};
     panel.present(s);
-    EXPECT_TRUE(clear->isVisible());
-    ASSERT_TRUE(clear->onClicked);
-    clear->onClicked();
+    ASSERT_TRUE(choose->isVisible());
+    driver.layout();
+    ASSERT_TRUE(driver.click("display:icc-profile"));
+    ASSERT_TRUE(driver.choosePopupItem("Default (no profile)"));
     EXPECT_EQ(panel.clears,1);
     EXPECT_EQ(panel.output,"A");
+    EXPECT_FALSE(choose->isEnabled());
+    panel.complete(true, "");
+
+    // A pop-up opened on A cannot send its action to B after a topology change.
+    driver.layout();
+    ASSERT_TRUE(driver.click("display:icc-profile"));
+    s.id = "B";
+    panel.present(s);
+    ASSERT_TRUE(driver.choosePopupItem("Default (no profile)"));
+    EXPECT_EQ(panel.clears,1);
+    s.sdrIcc = cutefish::display::SdrIccState{false,false,"Not configured"};
+    panel.present(s);
+    driver.layout();
+    ASSERT_TRUE(driver.click("display:icc-profile"));
+    ASSERT_TRUE(driver.choosePopupItem("Default (no profile)"));
+    EXPECT_EQ(panel.clears,1); // Default is a no-op when no profile is assigned.
+    EXPECT_EQ(choose->currentText(), "Default (no profile)");
+
 }
 
 TEST(DisplayColorPanel, DarkOrUnconfirmedPresentationDoesNotClaimSdrOrOfferTransportChange)
@@ -225,7 +249,7 @@ TEST(DisplayColorPanel, DarkOrUnconfirmedPresentationDoesNotClaimSdrOrOfferTrans
     auto* configured = findView<settings::InfoRow>(&panel, "display:configured-transport");
     auto* hdr = findView<settings::SwitchRow>(&panel, "display:hdr-switch");
     auto* reset = findView<settings::StandardButton>(&panel, "display:hdr-reset");
-    auto* choose = findView<settings::StandardButton>(&panel, "display:icc-choose");
+    auto* choose = findView<RowComboBox>(&panel, "display:icc-profile");
     ASSERT_TRUE(status && configured && hdr && reset && choose);
     OutputColorSnapshot snapshot;
     snapshot.color.id = "A"; snapshot.color.supported = true; snapshot.color.requested = true;
@@ -369,7 +393,7 @@ TEST(DisplayColorPanel, GroupsControlsByScopeAndCollapsesDetailsAtNarrowWidths)
     ASSERT_TRUE(color->isVisible());
     ASSERT_TRUE(dim->isVisible());
     EXPECT_FALSE(details->isVisible());
-    auto* choose = findView(color, "display:icc-choose");
+    auto* choose = findView(color, "display:icc-profile");
     ASSERT_TRUE(choose && choose->isVisible());
     EXPECT_TRUE(findView(dim, "display:dim-slider"));
     EXPECT_TRUE(findView(details, "display:configured-transport"));
