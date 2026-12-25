@@ -142,3 +142,46 @@ TEST(HdrSampleProtocol, RejectsWrongVersionPrematureOrUnsolicitedOutput)
     EXPECT_EQ(protocol.receive("READY 1\n"), E::Ready);
     EXPECT_EQ(protocol.receive("SH"), E::Invalid);
 }
+
+
+TEST(HdrSampleTarget, InlineWhitePreviewAuthorizesOnlyAcknowledgedOwnedAndPresentedIntent)
+{
+    Fixture f;
+    const auto before = f.target();
+    ASSERT_TRUE(before);
+    InlineWhitePreview white{*before, 310};
+    EXPECT_FALSE(white.bind(f.state, true)); // In-flight, no token yet.
+    f.state.previewToken = "our-white-token";
+    ++f.state.appliedRevision;
+    EXPECT_FALSE(white.bind(f.state, false));
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, false));
+    EXPECT_TRUE(white.bind(f.state, true));
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true)); // Stale color reply.
+    f.snapshot.color.revision = f.state.appliedRevision;
+    f.snapshot.color.white = 310;
+    f.snapshot.color.effectiveWhite = 310;
+    ASSERT_TRUE(white.presented(f.state, f.snapshot, true));
+    EXPECT_FALSE(f.target()); // Fullscreen never accepts a preview token.
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, false)); // Ownership gone.
+    f.snapshot.color.white = 311;
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true)); // Not the requested white.
+    f.snapshot.color.white = 310;
+    f.snapshot.presentation->route = OutputPresentationRoute::Blanked;
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true));
+    f.snapshot.presentation->route = OutputPresentationRoute::HdrPq;
+    f.snapshot.color.peak += 1;
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true)); // Other output property changed.
+    f.snapshot.color.peak -= 1;
+    ++f.state.appliedRevision;
+    ++f.snapshot.color.revision;
+    EXPECT_FALSE(white.bind(f.state, true)); // A later unrelated revision is never adopted.
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true));
+    --f.state.appliedRevision;
+    --f.snapshot.color.revision;
+    f.state.previewToken = "different-token";
+    EXPECT_FALSE(white.bind(f.state, true));
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true));
+    f.state.previewToken = "our-white-token";
+    white.finishing = true;
+    EXPECT_FALSE(white.presented(f.state, f.snapshot, true));
+}

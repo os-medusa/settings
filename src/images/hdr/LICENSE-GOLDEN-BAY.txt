@@ -1,0 +1,14 @@
+Golden Bay — Greg Zaal / Poly Haven
+Asset: https://polyhaven.com/a/golden_bay
+License: Creative Commons CC0 1.0 Universal
+Legal code: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+Poly Haven license: https://polyhaven.com/license
+
+The original photograph and source HDRI are distributed under CC0.
+The cropped and color-graded demonstration image pixels in this package
+are derived from that asset and are provided under CC0 as well.
+This notice preserves provenance and authorship; attribution is not
+required by the source license.
+
+The reproduction scripts are provided for use in the Cutefish project
+under BSD-2-Clause (SPDX-License-Identifier: BSD-2-Clause).

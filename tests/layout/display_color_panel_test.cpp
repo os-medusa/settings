@@ -3,10 +3,15 @@
 // the outbound IPC boundary are injected. This is not an actual HDR link.
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <fstream>
+#include <limits>
 #include <unistd.h>
 #include "pagetest.h"
 #include "pages/display/colorpanel.h"
+#include "pages/display/hdrinline.h"
+#include "widgets/picture.h"
 #include "ui/keys.h"
+#include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/test_input.h"
 #include "ui/test_driver.h"
@@ -89,8 +94,8 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     auto *status = findView<Label>(panel, "display:hdr-status");
     auto *field = findView<TextField>(panel, "display:hdr-white");
     auto *reason = findView<Label>(panel, "display:hdr-reason");
-    auto *button = findView<settings::StandardButton>(panel, "display:hdr-preview-white");
-    auto *reset = findView<settings::StandardButton>(panel, "display:hdr-reset");
+    auto *button = findView<DialogButton>(panel, "display:hdr-preview-white");
+    auto *reset = findView<DialogButton>(panel, "display:hdr-reset");
     ASSERT_TRUE(status && reason && field && button && reset);
     EXPECT_TRUE(panel->isVisible());
     EXPECT_EQ(field->text(), "260");
@@ -248,7 +253,7 @@ TEST(DisplayColorPanel, DarkOrUnconfirmedPresentationDoesNotClaimSdrOrOfferTrans
     auto* status = findView<Label>(&panel, "display:hdr-status");
     auto* configured = findView<settings::InfoRow>(&panel, "display:configured-transport");
     auto* hdr = findView<settings::SwitchRow>(&panel, "display:hdr-switch");
-    auto* reset = findView<settings::StandardButton>(&panel, "display:hdr-reset");
+    auto* reset = findView<DialogButton>(&panel, "display:hdr-reset");
     auto* choose = findView<RowComboBox>(&panel, "display:icc-profile");
     ASSERT_TRUE(status && configured && hdr && reset && choose);
     OutputColorSnapshot snapshot;
@@ -461,4 +466,112 @@ TEST(DisplayColorPanel, OverviewReportsConfirmedHdrAndDoesNotExposeHdrControls)
                                                 OutputPresentationRoute::Sdr};
     panel->presentSnapshot(snap);
     EXPECT_TRUE(driver.showsText("HDR unavailable"));
+}
+
+
+TEST(DisplayColorPanel, ComparisonFramesAreEqualAndWhiteDraftIsLocalUntilExplicitPreview)
+{
+    using namespace cutefish::display;
+    Window window;
+    auto owned = std::make_unique<TestPanel>(nullptr, nullptr, settings::OutputColorPanel::Mode::HdrPage);
+    auto* panel = owned.get();
+    window.setContentView(std::move(owned));
+    window.resize({640, 620});
+    window.show();
+    TestDriver driver(window, [](const std::string& message) { ADD_FAILURE() << message; });
+    OutputColorSnapshot s;
+    s.color.id = "A";
+    s.color.instance = "instance";
+    s.color.generation = 1;
+    s.color.revision = 1;
+    s.color.active = s.color.requested = s.color.supported = true;
+    s.color.white = 203;
+    s.presentation = OutputPresentationState{true, CrtcPresentationState::Enabled,
+                                              OutputPresentationRoute::HdrPq};
+    panel->presentSnapshot(s);
+    auto* field = findView<TextField>(panel, "display:hdr-white");
+    auto* slider = findView<Slider>(panel, "display:hdr-white-slider");
+    auto* preview = findView<DialogButton>(panel, "display:hdr-preview-white");
+    auto* card = findView(panel, "display:hdr-comparison");
+    ASSERT_TRUE(field && slider && preview && card);
+    EXPECT_FALSE(driver.shows("display:hdr-status")); // No redundant active status.
+    EXPECT_FALSE(preview->isEnabled());
+    EXPECT_EQ(slider->value(), 203);
+    for (auto width : {640, 380}) {
+        window.resize({double(width), 620});
+        driver.layout();
+        auto image = window.grab(1000000000);
+        ASSERT_FALSE(image.isNull());
+        const auto a = settings::testing::windowRect(window, "display:hdr-sdr-image");
+        const auto b = settings::testing::windowRect(window, "display:hdr-pq-image");
+        ASSERT_GT(a.height, 0);
+        ASSERT_GT(b.height, 0);
+        EXPECT_NEAR(a.width, b.width, 1);
+        EXPECT_NEAR(a.height, b.height, 1);
+        EXPECT_NEAR(a.width / a.height, 2.4, .06);
+        EXPECT_NEAR(b.width / b.height, 2.4, .06);
+        EXPECT_GT(b.x, a.x + a.width);
+    }
+
+    driver.setKeyboardFocus(true);
+    slider->setFocus();
+    TestInput::typeKey(window, key::Right);
+    EXPECT_EQ(field->text(), "204");
+    EXPECT_EQ(panel->attempts, 0);
+    EXPECT_TRUE(preview->isEnabled());
+    panel->presentSnapshot(s); // Same revision should not erase a draft.
+    EXPECT_EQ(field->text(), "204");
+    field->setText("342");
+    EXPECT_EQ(slider->value(), 342);
+    EXPECT_EQ(panel->attempts, 0);
+    preview->setFocus();
+    TestInput::typeKey(window, key::Return);
+    EXPECT_EQ(panel->attempts, 1);
+    EXPECT_EQ(panel->white, 342);
+    EXPECT_TRUE(panel->hdr);
+    EXPECT_FALSE(preview->isEnabled());
+    panel->complete(true, "");
+    ++s.color.revision;
+    s.color.white = 250;
+    panel->presentSnapshot(s);
+    EXPECT_EQ(slider->value(), 250);
+    EXPECT_EQ(field->text(), "250");
+    EXPECT_FALSE(preview->isEnabled());
+    s.color.active = s.color.requested = false;
+    s.presentation = OutputPresentationState{false, CrtcPresentationState::Enabled, OutputPresentationRoute::Sdr};
+    panel->presentSnapshot(s);
+    EXPECT_TRUE(driver.shows("display:hdr-status"));
+    EXPECT_TRUE(driver.shows("display:hdr-pq-image"));
+    EXPECT_TRUE(driver.showsText("Enable HDR to compare"));
+    s.color.supported = false;
+    panel->presentSnapshot(s);
+    EXPECT_FALSE(driver.shows("display:hdr-comparison"));
+}
+
+
+TEST(DisplayColorPanel, InlineHdrRequiresUnclippedGeometryAndBoundedPackedAsset)
+{
+    using settings::comparisonRectInside;
+    const RectF visible{100, 40, 400, 300};
+    EXPECT_TRUE(comparisonRectInside({110, 50, 160, 160.0 / 2.4}, visible));
+    EXPECT_FALSE(comparisonRectInside({110, 39, 160, 160.0 / 2.4}, visible));
+    EXPECT_FALSE(comparisonRectInside({400, 50, 160, 160.0 / 2.4}, visible));
+    EXPECT_FALSE(comparisonRectInside({110, 50, 0, 100}, visible));
+    EXPECT_FALSE(comparisonRectInside({std::numeric_limits<double>::quiet_NaN(), 50, 1, 1}, visible));
+
+    std::vector<uint32_t> words(768 * 320);
+    std::ifstream stream(settings::dataPath("images/hdr/golden-bay-hdr-xr30.raw"), std::ios::binary);
+    ASSERT_TRUE(stream.read(reinterpret_cast<char*>(words.data()), words.size() * sizeof(uint32_t)));
+    ASSERT_EQ(stream.peek(), std::char_traits<char>::eof());
+    EXPECT_TRUE(settings::safeGoldenBayHdr(words));
+    auto original = words[0];
+    words[0] = 0; // missing opaque X bits
+    EXPECT_FALSE(settings::safeGoldenBayHdr(words));
+    words[0] = 0xffffffffu; // excessive encoded source peak
+    EXPECT_FALSE(settings::safeGoldenBayHdr(words));
+    words[0] = original;
+    EXPECT_TRUE(settings::safeGoldenBayHdr(words));
+    EXPECT_FALSE(settings::safeGoldenBayHdr(std::span(words).first(words.size() - 1)));
+    std::fill(words.begin(), words.end(), 0xc0000000u | 710u << 20 | 710u << 10 | 710u);
+    EXPECT_FALSE(settings::safeGoldenBayHdr(words)); // No full-field bright image.
 }

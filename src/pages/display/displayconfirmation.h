@@ -19,11 +19,11 @@ public:
         if (m_screen.pendingConfirmation() && !m_screen.busy())
             m_screen.revert();
     }
-    void update()
+    void update(bool showModal = true)
     {
         using cutefish::i18n::tr;
         using cutefish::i18n::trn;
-        if (!m_screen.pendingConfirmation()) {
+        if (!showModal || !m_screen.pendingConfirmation()) {
             m_dialog.reset();
             return;
         }

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "colorpanel.h"
 #include "hdrsample.h"
+#include "hdrcomparison.h"
+#include "hdrinline.h"
+#include "ui/dialog_window.h"
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <utility>
 #include "base/i18n.h"
@@ -85,16 +89,36 @@ OutputColorPanel::OutputColorPanel(cutefish::display::DisplayClient* client, Win
                 complete(result.succeeded && !result.degraded, result.message);
         });
         if (m_mode == Mode::HdrPage) {
+            m_inline = std::make_unique<InlineHdrComparison>(*m_comparison,
+                [this] { revalidateInline(); }, [this] { updateInlineConfirmationUi(); });
+            m_comparison->onGeometryChanged = [this] { comparisonGeometryChanged(); };
             m_sample = std::make_unique<HdrSampleSession>(
                 [this] { m_client->refresh(); },
                 [this] { refresh(); },
-                [this] { render(); });
+                [this] {
+                    render();
+                    // Fullscreen and inline surfaces never compete.
+                    if (m_sample->active())
+                        m_inline->hide();
+                    else
+                        revalidateInline();
+                });
             m_sampleStateChanged = m_client->stateChanged.connect([this] {
                 m_sample->stateRefreshed(sampleTarget());
+                if (m_inlineNeedsState) {
+                    m_inlineNeedsState = false;
+                    refresh();
+                } else {
+                    updateInline();
+                }
             });
         }
     }
     m_colorChanged = m_service.onSignal("OutputColorChanged", [this](const auto &) {
+        if (m_inline) {
+            m_inline->hide();
+            m_inlineNeedsColor = true;
+        }
         if (m_sample && m_sample->active())
             m_sample->stop(tr("The selected HDR display changed. The sample was closed."));
         refresh();
@@ -172,31 +196,64 @@ void OutputColorPanel::buildHdrPage()
             preview(enabled, m_state->white);
     };
 
-    m_calibration = m_hdrSection->addChild<Card>(Card::Style::List);
-    m_whiteRow = m_calibration->addChild<TextFieldRow>(tr("SDR reference white (80–400 cd/m²)"), 80);
-    m_white = m_whiteRow->field();
-    m_white->setMaximumLength(3);
-    m_white->setName("display:hdr-white");
-    m_try = m_hdrSection->addChild<StandardButton>(tr("Preview reference white"));
-    m_try->setName("display:hdr-preview-white");
-    m_reset = m_hdrSection->addChild<StandardButton>(tr("Reset HDR settings"));
-    m_reset->setName("display:hdr-reset");
-    m_try->onClicked = [this] {
-        if (!m_state)
+    m_calibration = m_hdrSection->addChild<Card>();
+    m_calibration->setName("display:hdr-comparison");
+    m_comparison = m_calibration->addChild<HdrComparisonFrames>(m_mode == Mode::HdrPage);
+    m_whiteEditor = m_calibration->addChild<HdrWhiteEditor>();
+    m_white = m_whiteEditor->field();
+    m_whiteSlider = m_whiteEditor->slider();
+    m_try = m_whiteEditor->preview();
+    auto* explanation = m_calibration->addChild<SecondaryLabel>(tr(
+        "Adjust the brightness of ordinary content relative to HDR. This is a visual comparison, not a measurement. Night Light and software dimming can affect it."));
+    explanation->setWrap(true);
+    explanation->setLayoutHints({.fillWidth = true});
+    m_whiteSlider->setValueToolTip([](double value) {
+        return format(tr("{n} cd/m²"), {{"n", std::to_string(int(std::lround(value)))}});
+    });
+    m_whiteSlider->onMoved = [this](double value) {
+        if (!canEditWhite())
             return;
-        int v = 0;
-        const auto &s = m_white->text();
-        auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-        if (ec != std::errc() || end != s.data() + s.size() || v < 80 || v > 400) {
+        // Local draft only; Preview is the only operation that sends it.
+        m_white->setText(std::to_string(std::clamp(int(std::lround(value)), 80, 400)));
+    };
+    m_white->onTextChanged = [this] { updateWhiteDraft(); };
+    m_try->onClicked = [this] {
+        if (!canEditWhite())
+            return;
+        const auto value = whiteDraft();
+        if (!value) {
             m_dimFeedback = false;
             m_error = tr("Enter a reference white from 80 to 400 cd/m².");
             render();
             return;
         }
-        preview(m_state->requested, v);
+        if (*value == m_state->white)
+            return;
+        m_inlineWhite.reset();
+        // The ordinary modal remains for other operations and for instances
+        // where the two real inline planes were not already present.
+        if (const auto before = sampleTarget(); before && m_inline && m_inline->readyFor(*before))
+            m_inlineWhite = InlineWhitePreview{*before, *value};
+        preview(m_state->requested, *value);
     };
-    m_reset->onClicked = [this] { preview(false, 203); };
-    m_sampleOpen = m_hdrSection->addChild<StandardButton>(tr("Show HDR sample"));
+
+    m_inlineConfirmation = m_calibration->addChild<RowLayout>();
+    m_inlineConfirmation->setName("display:hdr-inline-confirmation");
+    m_inlineConfirmation->setSpacing(metrics::s);
+    m_inlineCountdown = m_inlineConfirmation->addChild<Label>();
+    m_inlineCountdown->setName("display:hdr-inline-countdown");
+    m_inlineCountdown->setWrap(true);
+    m_inlineCountdown->setLayoutHints({.fillWidth = true});
+    m_inlineRevert = m_inlineConfirmation->addChild<HdrActionButton>(tr("Revert"), false);
+    m_inlineRevert->setName("display:hdr-inline-revert");
+    m_inlineRevert->onClicked = [this] { finishInlineWhite(false); };
+    m_inlineKeep = m_inlineConfirmation->addChild<HdrActionButton>(tr("Keep"), true);
+    m_inlineKeep->setName("display:hdr-inline-keep");
+    m_inlineKeep->onClicked = [this] { finishInlineWhite(true); };
+    m_inlineConfirmation->setVisible(false);
+
+    m_sampleCard = m_hdrSection->addChild<Card>(Card::Style::List);
+    m_sampleOpen = m_sampleCard->addChild<NavigationItem>(tr("Full-screen HDR test"));
     m_sampleOpen->setName("display:hdr-sample-open");
     m_sampleOpen->onClicked = [this] {
         if (const auto target = sampleTarget(); target && m_sample)
@@ -217,7 +274,7 @@ void OutputColorPanel::buildHdrPage()
 
 std::optional<HdrSampleTarget> OutputColorPanel::sampleTarget() const
 {
-    if (m_mode != Mode::HdrPage || !m_client || !m_outputControlsEnabled || m_waiting
+    if (m_leaving || m_mode != Mode::HdrPage || !m_client || !m_outputControlsEnabled || m_waiting
         || !m_client->available() || m_client->busy() || !m_state
         || m_state->id != m_selected || m_state->instance != m_instance
         || m_state->generation != m_generation || m_state->revision != m_revision)
@@ -226,12 +283,107 @@ std::optional<HdrSampleTarget> OutputColorPanel::sampleTarget() const
         *m_state, m_presentation, m_softwareLuminance});
 }
 
+std::optional<HdrSampleTarget> OutputColorPanel::comparisonTarget() const
+{
+    if (m_leaving)
+        return {};
+    if (!m_inlineWhiteOwned)
+        return sampleTarget();
+    if (!m_inlineWhite || m_waiting || !m_client || !m_client->available()
+        || m_client->busy() || !m_state || m_state->id != m_selected
+        || m_state->instance != m_instance || m_state->generation != m_generation
+        || m_state->revision != m_revision)
+        return {};
+    return m_inlineWhite->presented(m_client->state(),
+        cutefish::display::OutputColorSnapshot{*m_state, m_presentation, m_softwareLuminance},
+        m_client->ownsPreview());
+}
+
+bool OutputColorPanel::updateOwnedWhitePreview()
+{
+    m_inlineWhiteOwned = false;
+    if (!m_inlineWhite || !m_client)
+        return false;
+    auto& intent = *m_inlineWhite;
+    const auto& state = m_client->state();
+    if (!m_client->ownsPreview()) {
+        // Preserve an intent only while its original request is still in
+        // flight. Once the token is gone, no later operation may inherit it.
+        if (!intent.token.empty() || (!m_client->busy() && !m_waiting))
+            m_inlineWhite.reset();
+        return false;
+    }
+    if (!intent.bind(state, true)) {
+        // An owned but unexpected acknowledgement must not open a Keep
+        // path for a different display, instance, revision or token.
+        m_inlineWhiteOwned = true;
+        if (!intent.finishing && !m_client->busy()) {
+            intent.finishing = true;
+            m_client->revert(state.previewToken);
+        }
+        return true;
+    }
+    m_inlineWhiteOwned = true;
+    if (!intent.finishing && m_selected != intent.before.output && !m_client->busy()) {
+        intent.finishing = true;
+        m_client->revert(intent.token);
+    }
+    return true;
+}
+
+void OutputColorPanel::updateInlineConfirmationUi()
+{
+    const bool own = m_inlineWhiteOwned && m_inlineWhite && m_client
+        && m_inlineWhite->owns(m_client->state(), m_client->ownsPreview());
+    m_inlineConfirmation->setVisible(own);
+    m_try->setVisible(m_state && m_state->supported && !own);
+    if (!own)
+        return;
+    const auto& intent = *m_inlineWhite;
+    const auto deadline = int64_t(m_client->state().previewDeadlineMs);
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const int seconds = int(std::max<int64_t>(0, (deadline - now + 999) / 1000));
+    const auto target = comparisonTarget();
+    const bool coherent = !m_inlineNeedsState && !m_inlineNeedsColor && target && m_inline
+                       && m_inline->readyFor(*target);
+    m_inlineCountdown->setText(intent.finishing ? tr("Waiting for display settings…")
+        : cutefish::i18n::trn("The previous settings come back in {n} second.",
+                               "The previous settings come back in {n} seconds.", seconds));
+    m_inlineKeep->setEnabled(coherent && !intent.finishing && !m_client->busy() && seconds > 0);
+    m_inlineRevert->setEnabled(!intent.finishing && !m_client->busy());
+}
+
+void OutputColorPanel::finishInlineWhite(bool keep)
+{
+    if (!m_inlineWhiteOwned || !m_inlineWhite || !m_client || m_client->busy()
+        || m_inlineWhite->finishing || !m_inlineWhite->owns(m_client->state(), m_client->ownsPreview()))
+        return;
+    if (keep) {
+        const auto target = comparisonTarget();
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        if (m_inlineNeedsState || m_inlineNeedsColor || !target || !m_inline
+            || !m_inline->readyFor(*target) || int64_t(m_client->state().previewDeadlineMs) <= now)
+            return;
+    }
+    m_inlineWhite->finishing = true;
+    if (m_inline)
+        m_inline->hide();
+    if (keep)
+        m_client->confirm(m_inlineWhite->token);
+    else
+        m_client->revert(m_inlineWhite->token);
+    updateInlineConfirmationUi();
+}
+
 void OutputColorPanel::updateSampleUi()
 {
     const bool running = m_sample && m_sample->active();
     const bool installed = m_sample && HdrSampleSession::installed();
     const bool eligible = sampleTarget().has_value();
     const bool supported = m_mode == Mode::HdrPage && m_state && (m_state->supported || m_state->requested);
+    m_sampleCard->setVisible(installed && supported && !running);
     m_sampleOpen->setVisible(installed && supported && !running);
     m_sampleOpen->setEnabled(eligible && !running);
     m_sampleClose->setVisible(running);
@@ -241,13 +393,86 @@ void OutputColorPanel::updateSampleUi()
                           : running ? tr("Press Esc or click the sample to close it.")
                           : eligible ? tr("Static PQ HDR sample, not a measurement. Night Light and software dimming may affect its appearance; turn them off temporarily if needed.")
                           : tr("The sample requires confirmed HDR, no display mirroring, and settled display settings."));
-    m_sampleHelp->setVisible(supported);
+    m_sampleHelp->setVisible(supported && !m_inlineWhiteOwned && (!eligible || running || !message.empty()));
+    if (supported) {
+        m_comparison->hdrFrame()->setMessage(
+            m_inlineWhiteOwned ? tr("Waiting for live HDR comparison")
+                : m_state->active && m_presentation && m_presentation->route == cutefish::display::OutputPresentationRoute::HdrPq
+                ? (installed ? tr("Use the full-screen test for HDR") : tr("HDR preview unavailable here"))
+                : tr("Enable HDR to compare"));
+    }
+}
+
+void OutputColorPanel::comparisonGeometryChanged(bool force)
+{
+    if (m_inline)
+        m_inline->geometryChanged(force);
+}
+
+void OutputColorPanel::revalidateInline()
+{
+    if (!m_inline || !InlineHdrComparison::supportedByToolkit() || !m_client
+        || m_inlineNeedsState || m_inlineNeedsColor)
+        return;
+    if (!comparisonTarget() || (m_sample && m_sample->active())) {
+        m_inline->hide();
+        return;
+    }
+    m_inlineNeedsState = m_inlineNeedsColor = true;
+    // The parent window moved/scrolled or regained focus: require a fresh
+    // display state followed by a fresh color snapshot before native mapping.
+    m_client->refresh();
+}
+
+void OutputColorPanel::updateInline()
+{
+    if (!m_inline)
+        return;
+    if (m_inlineNeedsState || m_inlineNeedsColor || (m_sample && m_sample->active()))
+        m_inline->hide();
+    else
+        m_inline->authorize(comparisonTarget());
 }
 
 void OutputColorPanel::stopHdrSample()
 {
+    if (m_inline)
+        m_inline->hide();
     if (m_sample && m_sample->active())
         m_sample->stop();
+}
+
+void OutputColorPanel::leaveHdrPage()
+{
+    // Page destruction is deferred until after its navigation callback.
+    // Disarm the live above-parent planes now, including an owned white
+    // preview; the confirmation owner's destructor will revert its token.
+    m_leaving = true;
+    stopHdrSample();
+    setOutputControlsEnabled(false);
+    m_hdrSection->setEnabled(false);
+}
+
+std::optional<int> OutputColorPanel::whiteDraft() const
+{
+    int value = 0;
+    const auto &text = m_white->text();
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc() || end != text.data() + text.size() || value < 80 || value > 400)
+        return {};
+    return value;
+}
+bool OutputColorPanel::canEditWhite() const
+{
+    return canEditTransport() && m_outputControlsEnabled && m_state->supported && !m_waiting
+        && !(m_sample && m_sample->active());
+}
+void OutputColorPanel::updateWhiteDraft()
+{
+    const auto value = whiteDraft();
+    if (value)
+        m_whiteSlider->setValue(*value);
+    m_try->setEnabled(canEditWhite() && (!value || *value != m_state->white));
 }
 
 void OutputColorPanel::buildDetails()
@@ -274,6 +499,11 @@ void OutputColorPanel::buildDetails()
     m_headroom = values->addChild<InfoRow>(tr("HDR target headroom"));
     m_headroom->setName("display:hdr-headroom");
     m_detailReason = m_details->addChild<Footnote>();
+    m_reset = m_hdrSection->addChild<HdrActionButton>(tr("Reset HDR settings"), false);
+    m_reset->setLayoutHints({.horizontalAlignment = Alignment::End});
+    m_reset->setName("display:hdr-reset");
+    m_reset->onClicked = [this] { preview(false, 203); };
+
 }
 
 void OutputColorPanel::setDetailsExpanded(bool expanded)
@@ -340,15 +570,21 @@ void OutputColorPanel::setNightLightAvailable(bool available)
 
 void OutputColorPanel::setOutputControlsEnabled(bool enabled)
 {
+    const bool changed = m_outputControlsEnabled != enabled;
     m_outputControlsEnabled = enabled;
-    if (!enabled)
+    if (!enabled && !m_inlineWhiteOwned)
         stopHdrSample();
     m_colorSection->setEnabled(enabled);
-    m_hdrSection->setEnabled(enabled);
+    m_hdrSection->setEnabled(!m_leaving && (enabled || m_inlineWhiteOwned));
     m_dimGroup->setEnabled(enabled);
-    // The session's Night Light card still follows its own service.
-    if (m_state)
-        updateSampleUi();
+    // Night Light follows its own service; inline white confirmation is the
+    // only enabled action here during an owned pending white transaction.
+    if (m_state && (changed || m_inlineWhiteOwned)) {
+        render();
+        updateInline();
+    } else {
+        updateInlineConfirmationUi();
+    }
 }
 
 void OutputColorPanel::updateSections()
@@ -375,6 +611,11 @@ void OutputColorPanel::selectOutput(
         return;
     if (m_sample && m_sample->active())
         m_sample->stop(tr("The selected HDR display changed. The sample was closed."));
+    if (m_inline) {
+        m_inline->hide();
+        m_inlineNeedsState = false;
+        m_inlineNeedsColor = available;
+    }
     const bool newOwner = instance != m_instance || !available;
     const bool changed = id != m_selected || newOwner;
     if (changed) {
@@ -435,9 +676,7 @@ void OutputColorPanel::presentSnapshot(std::optional<cutefish::display::OutputCo
     const bool changedRevision = state && (!m_state || state->id != m_state->id
         || state->instance != m_state->instance || state->generation != m_state->generation
         || state->revision != m_state->revision);
-    const bool updateWhite = state
-        && (!m_state || state->id != m_state->id || state->white != m_state->white
-            || !m_white->hasFocus());
+    const bool updateWhite = state && (changedRevision || state->white != m_state->white);
     auto dim = snapshot ? std::move(snapshot->softwareLuminance) : std::nullopt;
     if (dim && (changedRevision || !m_softwareLuminance
                 || m_softwareLuminance->requestedPermille != dim->requestedPermille
@@ -457,6 +696,10 @@ void OutputColorPanel::presentSnapshot(std::optional<cutefish::display::OutputCo
     render();
     if (m_sample)
         m_sample->colorRefreshed(sampleTarget());
+    if (m_inline && !m_inlineNeedsState) {
+        m_inlineNeedsColor = false;
+        updateInline();
+    }
 }
 
 bool OutputColorPanel::canEditTransport() const
@@ -485,7 +728,7 @@ void OutputColorPanel::render()
     m_hdrCard->setVisible(s.supported || s.requested);
     m_hdr->setVisible(s.supported || s.requested);
     const bool blocked = s.status == "off" && !s.reason.empty();
-    m_hdr->setEnabled(routeAvailable && !m_waiting && !sampleActive && ((s.supported && !blocked) || s.requested));
+    m_hdr->setEnabled(routeAvailable && m_outputControlsEnabled && !m_waiting && !sampleActive && ((s.supported && !blocked) || s.requested));
     std::string status = hdrPresented       ? tr("HDR is active.")
             : s.requested            ? tr("HDR requested; SDR output is active.")
             : s.status == "reverted" ? tr("HDR change reverted; SDR output is active.")
@@ -509,6 +752,10 @@ void OutputColorPanel::render()
         }
     }
     m_status->setText(status);
+    // Do not spend a permanent row announcing a normal active HDR state.
+    // Keep requested, blanked, failed, reverted and unavailable feedback.
+    m_status->parent()->setVisible(!(hdrPresented && s.requested
+                                      && s.status != "failed" && s.status != "reverted"));
     // Navigation describes the presented route, not merely the requested
     // switch. Legacy replies use their original active flag.
     m_hdrOpen->setValue(hdrPresented ? tr("HDR active")
@@ -588,12 +835,13 @@ void OutputColorPanel::render()
     m_profileNote->setText(iccSelectable && configuredProfile && s.sdrIcc && !s.sdrIcc->active ? profile : "");
     m_profileNote->setVisible(!m_profileNote->label()->text().empty());
     m_calibration->setVisible(s.supported);
-    m_whiteRow->setVisible(s.supported);
-    m_try->setVisible(s.supported);
+    m_whiteEditor->setVisible(s.supported);
+    m_try->setVisible(s.supported && !m_inlineWhiteOwned);
     m_reset->setVisible(s.supported || s.requested || s.white != 203);
-    m_white->setEnabled(routeAvailable && s.supported && !m_waiting && !sampleActive);
-    m_try->setEnabled(routeAvailable && s.supported && !m_waiting && !sampleActive);
-    m_reset->setEnabled(routeAvailable && !m_waiting && !sampleActive && (s.requested || s.white != 203));
+    m_white->setEnabled(canEditWhite());
+    m_whiteSlider->setEnabled(canEditWhite());
+    updateWhiteDraft();
+    m_reset->setEnabled(routeAvailable && m_outputControlsEnabled && !m_waiting && !sampleActive && (s.requested || s.white != 203));
 
     const auto& dim = m_softwareLuminance;
     const bool showDim = dim && (dim->selectable || dim->effectivePermille
@@ -620,15 +868,18 @@ void OutputColorPanel::render()
     m_dimValues->setVisible(gainMismatch);
     m_dimGroup->setVisible(dimEditor || m_dimReason->isVisible() || gainMismatch);
     updateSampleUi();
+    updateInlineConfirmationUi();
     updateSections();
 }
 void OutputColorPanel::preview(bool hdr, int white)
 {
-    if (!canEditTransport() || m_waiting || (m_sample && m_sample->active()))
+    if (!canEditTransport() || !m_outputControlsEnabled || m_waiting || (m_sample && m_sample->active()))
         return;
     m_dimFeedback = false;
     m_error.clear();
     m_waiting = true;
+    if (m_inline)
+        m_inline->hide();
     render();
     submitPreview(*m_state, hdr, white);
 }
@@ -731,6 +982,8 @@ void OutputColorPanel::submitDimPreview(const cutefish::display::OutputColorSnap
 void OutputColorPanel::complete(bool success, const std::string &error)
 {
     m_waiting = false;
+    if (!success && m_inlineWhite && (!m_client || !m_client->ownsPreview()))
+        m_inlineWhite.reset();
     m_error = success ? "" : error.empty() ? tr("The display rejected the color change.") : error;
     render();
     refresh();

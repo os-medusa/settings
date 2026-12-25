@@ -36,16 +36,26 @@ public:
         m_panel = content()->addChild<OutputColorPanel>(
             &m_screen.client(), &window.window(), OutputColorPanel::Mode::HdrPage);
         m_subscription = m_screen.stateChanged.connect([this] { update(); });
+        onScrolled = [this] { m_panel->comparisonGeometryChanged(true); };
+        m_activeChanged = window.activeChanged.connect([this] { m_panel->comparisonGeometryChanged(true); });
         update();
     }
-    ~HdrPage() override { m_subscription = {}; }
+    ~HdrPage() override { m_subscription = {}; m_activeChanged = {}; }
     void aboutToLeave() override
     {
         m_subscription.reset();
-        m_panel->stopHdrSample();
-        m_panel->setOutputControlsEnabled(false);
+        m_activeChanged.reset();
+        onScrolled = {};
+        m_panel->leaveHdrPage();
     }
 
+protected:
+    void layout() override
+    {
+        Page::layout();
+        if (m_panel)
+            m_panel->comparisonGeometryChanged();
+    }
 private:
     void update()
     {
@@ -69,9 +79,10 @@ private:
         m_panel->selectOutput(valid ? m_target->id : std::string(), state.instanceId,
                               state.topologyGeneration, state.appliedRevision, valid);
         m_panel->setVisible(valid);
+        const bool inlineConfirmation = m_panel->updateOwnedWhitePreview();
         m_panel->setOutputControlsEnabled(valid && !m_screen.busy()
                             && !m_screen.pendingConfirmation() && state.previewToken.empty());
-        m_confirmation.update();
+        m_confirmation.update(!inlineConfirmation);
     }
 
     Screen m_screen;
@@ -79,9 +90,9 @@ private:
     SectionLabel* m_name;
     NoteCard* m_unavailable;
     StandardButton* m_choose;
-    OutputColorPanel* m_panel;
+    OutputColorPanel* m_panel = nullptr;
     DisplayConfirmation m_confirmation;
-    cutefish::base::Subscription m_subscription;
+    cutefish::base::Subscription m_subscription, m_activeChanged;
 };
 }
 static const PageRegistration registration("displayhdr", [](SettingsWindow& window) -> std::unique_ptr<Page> {

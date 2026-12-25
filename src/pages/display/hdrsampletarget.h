@@ -24,12 +24,13 @@ struct HdrSampleTarget
 // protocol description of PQ alone is also insufficient to prove presentation.
 inline std::optional<HdrSampleTarget> hdrSampleTarget(
     const cutefish::display::DisplayClient::State& state,
-    const cutefish::display::OutputColorSnapshot& snap)
+    const cutefish::display::OutputColorSnapshot& snap,
+    std::string_view authorizedWhitePreviewToken = {})
 {
     using namespace cutefish::display;
     const auto& s = snap.color;
     const auto& p = snap.presentation;
-    if (state.instanceId.empty() || !state.previewToken.empty() || s.id.empty()
+    if (state.instanceId.empty() || state.previewToken != authorizedWhitePreviewToken || s.id.empty()
         || s.instance != state.instanceId || s.generation != state.topologyGeneration
         || s.revision != state.appliedRevision || !s.active || !s.requested
         || !p || p->crtc != CrtcPresentationState::Enabled
@@ -69,6 +70,53 @@ inline std::optional<HdrSampleTarget> hdrSampleTarget(
     return HdrSampleTarget{s.id, s.instance, std::move(name), s.generation, s.revision,
                            s.peak, s.effectiveWhite, dimGain};
 }
+
+// Only a white-only action made while a genuine inline pair was active can
+// enter this flow. Bind exactly once when our DisplayClient owns the preview;
+// the new color reply must prove the intended value and unchanged HDR route.
+struct InlineWhitePreview
+{
+    HdrSampleTarget before;
+    int white = 0;
+    std::string token;
+    uint64_t acknowledgedRevision = 0;
+    bool finishing = false;
+
+    bool contextMatches(const cutefish::display::DisplayClient::State& state) const
+    {
+        return state.instanceId == before.instance && state.topologyGeneration == before.generation;
+    }
+    bool bind(const cutefish::display::DisplayClient::State& state, bool owned)
+    {
+        if (!owned || state.previewToken.empty() || !contextMatches(state)
+            || state.appliedRevision <= before.revision)
+            return false;
+        if (token.empty()) {
+            token = state.previewToken;
+            acknowledgedRevision = state.appliedRevision;
+        }
+        return token == state.previewToken && acknowledgedRevision == state.appliedRevision;
+    }
+    bool owns(const cutefish::display::DisplayClient::State& state, bool owned) const
+    {
+        return owned && !token.empty() && token == state.previewToken;
+    }
+    std::optional<HdrSampleTarget> presented(
+        const cutefish::display::DisplayClient::State& state,
+        const cutefish::display::OutputColorSnapshot& snap, bool owned) const
+    {
+        if (finishing || !owns(state, owned) || !contextMatches(state)
+            || snap.color.id != before.output || snap.color.white != white
+            || state.appliedRevision != acknowledgedRevision
+            || state.appliedRevision <= before.revision)
+            return {};
+        auto target = hdrSampleTarget(state, snap, token);
+        if (!target || target->waylandName != before.waylandName
+            || target->peak != before.peak || target->dimGain != before.dimGain)
+            return {};
+        return target;
+    }
+};
 
 // The viewer may display no PQ pixels on READY; it first needs a fresh
 // compositor state and then a fresh color snapshot. Unsolicited, duplicated,

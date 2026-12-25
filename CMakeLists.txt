@@ -109,6 +109,31 @@ foreach(page ${SETTINGS_BUILT_PAGES})
     endif()
 endforeach()
 
+# Inline HDR is an additive Toolkit capability, not the ordinary RGBA UI
+# renderer. The optional fallback remains explicit and retains fullscreen.
+option(SETTINGS_REQUIRE_INLINE_HDR_COMPARISON "Require native Toolkit inline HDR planes" OFF)
+if("display" IN_LIST SETTINGS_BUILT_PAGES)
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_LIBRARIES Cutefish::Toolkit)
+    check_cxx_source_compiles([=[
+        #include <ui/color_comparison.h>
+        int main() {
+            cutefish::ui::ColorComparison planes(nullptr);
+            planes.setImages(1, 1, {0xff000000u}, {0xc0000000u});
+            if (planes.canTarget("test", {0,0,1,1}, {2,0,1,1}))
+                planes.setTarget("test", {0,0,1,1}, {2,0,1,1});
+            planes.hide();
+            return int(planes.status());
+        }
+    ]=] SETTINGS_HAVE_TOOLKIT_COLOR_COMPARISON)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+    if(SETTINGS_HAVE_TOOLKIT_COLOR_COMPARISON)
+        target_compile_definitions(settings-ui PRIVATE SETTINGS_HAVE_TOOLKIT_COLOR_COMPARISON=1)
+    elseif(SETTINGS_REQUIRE_INLINE_HDR_COMPARISON)
+        message(FATAL_ERROR "Toolkit native inline HDR ColorComparison is required")
+    endif()
+endif()
+
 option(SETTINGS_ENABLE_HDR_PREVIEW "Build the optional native Wayland HDR preview" ON)
 if(SETTINGS_ENABLE_HDR_PREVIEW AND "display" IN_LIST SETTINGS_BUILT_PAGES)
     add_subdirectory(hdr-preview)

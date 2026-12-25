@@ -3571,3 +3571,51 @@ msgstr "Безопасный показ HDR-образца невозможен.
 #: src/pages/display/hdrsample.cpp
 msgid "Could not start the HDR sample viewer."
 msgstr "Не удалось запустить просмотр HDR-образца."
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "SDR image unavailable"
+msgstr "Изображение SDR недоступно"
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "HDR preview unavailable here"
+msgstr "Встроенный HDR-просмотр недоступен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Use the full-screen test for HDR"
+msgstr "HDR доступен в полноэкранном тесте"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Enable HDR to compare"
+msgstr "Включите HDR для сравнения"
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "SDR content brightness"
+msgstr "Яркость SDR-контента"
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "cd/m²"
+msgstr "кд/м²"
+
+#: src/pages/display/colorpanel.cpp
+msgid "{n} cd/m²"
+msgstr "{n} кд/м²"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Full-screen HDR test"
+msgstr "Полноэкранный тест HDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Adjust the brightness of ordinary content relative to HDR. This is a visual comparison, not a measurement. Night Light and software dimming can affect it."
+msgstr "Настройте яркость обычного содержимого относительно HDR. Это визуальное сравнение, не измерение; ночной свет и затемнение влияют на него."
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "Preview"
+msgstr "Предпросмотр"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Waiting for display settings…"
+msgstr "Ожидание настроек дисплея…"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Waiting for live HDR comparison"
+msgstr "Ожидание HDR-сравнения"

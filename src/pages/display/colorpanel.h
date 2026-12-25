@@ -15,6 +15,9 @@ class Label;
 class TextField;
 class FileChooser;
 class Window;
+class Slider;
+class DialogButton;
+class RowLayout;
 class RowComboBox;
 }
 namespace settings {
@@ -27,6 +30,9 @@ class ListRow;
 class TrailingIcon;
 class NavigationItem;
 class HdrSampleSession;
+class HdrComparisonFrames;
+class HdrWhiteEditor;
+class InlineHdrComparison;
 
 // Two visual sections share one preview owner. Night Light is session-wide:
 // DisplayPage supplies its controls and service independently of output color.
@@ -42,6 +48,9 @@ public:
     void setNightLightAvailable(bool available);
     void setOutputControlsEnabled(bool enabled);
     void stopHdrSample();
+    void leaveHdrPage();
+    void comparisonGeometryChanged(bool force = false);
+    bool updateOwnedWhitePreview();
     void selectOutput(
         std::string id, std::string instance, uint64_t generation, uint64_t revision, bool available);
 
@@ -63,6 +72,14 @@ private:
     void buildHdrPage();
     std::optional<HdrSampleTarget> sampleTarget() const;
     void updateSampleUi();
+    void updateWhiteDraft();
+    void revalidateInline();
+    void updateInline();
+    std::optional<HdrSampleTarget> comparisonTarget() const;
+    void updateInlineConfirmationUi();
+    void finishInlineWhite(bool keep);
+    std::optional<int> whiteDraft() const;
+    bool canEditWhite() const;
     void buildDetails();
     void buildComfortControls();
     void setDetailsExpanded(bool expanded);
@@ -94,8 +111,13 @@ private:
     std::string m_selected, m_instance, m_error;
     uint64_t m_generation = 0, m_revision = 0, m_query = 0, m_selectionEpoch = 0;
     bool m_waiting = false;
+    bool m_leaving = false;
     bool m_outputControlsEnabled = true;
     std::unique_ptr<HdrSampleSession> m_sample;
+    std::unique_ptr<InlineHdrComparison> m_inline;
+    bool m_inlineNeedsState = false, m_inlineNeedsColor = false;
+    std::optional<InlineWhitePreview> m_inlineWhite;
+    bool m_inlineWhiteOwned = false;
     bool m_dimFeedback = false;
     Section *m_colorSection, *m_comfortSection;
     Card *m_hdrCard, *m_calibration, *m_dimCard, *m_dimValues;
@@ -117,12 +139,17 @@ private:
     InfoRow *m_effectiveWhite;
     InfoRow *m_headroom;
     InfoRow *m_icc;
-    TextFieldRow *m_whiteRow;
+    HdrComparisonFrames *m_comparison;
+    HdrWhiteEditor *m_whiteEditor;
     cutefish::ui::Label *m_status;
     cutefish::ui::TextField *m_white;
-    StandardButton *m_try;
-    StandardButton *m_reset;
-    StandardButton *m_sampleOpen, *m_sampleClose;
+    cutefish::ui::Slider *m_whiteSlider;
+    cutefish::ui::DialogButton *m_try, *m_reset, *m_inlineKeep, *m_inlineRevert;
+    cutefish::ui::RowLayout *m_inlineConfirmation;
+    cutefish::ui::Label *m_inlineCountdown;
+    NavigationItem *m_sampleOpen;
+    StandardButton *m_sampleClose;
+    Card *m_sampleCard;
     Footnote *m_sampleHelp;
     cutefish::ui::RowComboBox *m_profilePicker;
     InfoRow *m_dimRequested;

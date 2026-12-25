@@ -3465,3 +3465,51 @@ msgstr ""
 #: src/pages/display/hdrsample.cpp
 msgid "Could not start the HDR sample viewer."
 msgstr ""
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "SDR image unavailable"
+msgstr ""
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "HDR preview unavailable here"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Use the full-screen test for HDR"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Enable HDR to compare"
+msgstr ""
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "SDR content brightness"
+msgstr ""
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "cd/m²"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "{n} cd/m²"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Full-screen HDR test"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Adjust the brightness of ordinary content relative to HDR. This is a visual comparison, not a measurement. Night Light and software dimming can affect it."
+msgstr ""
+
+#: src/pages/display/hdrcomparison.cpp
+msgid "Preview"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Waiting for display settings…"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Waiting for live HDR comparison"
+msgstr ""

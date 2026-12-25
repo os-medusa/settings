@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -26,6 +27,7 @@
 #include "ui/keys.h"
 #include "ui/scroll_view.h"
 #include "ui/segmented_control.h"
+#include "ui/slider.h"
 #include "ui/switch.h"
 #include "ui/test_input.h"
 #include "ui/text_field.h"
@@ -623,6 +625,8 @@ TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
     EXPECT_TRUE(inSection("display:hdr-open", "display:color-section"));
     EXPECT_FALSE(driver.shows("display:hdr-switch"));
     EXPECT_FALSE(driver.shows("display:hdr-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-white-slider"));
+    EXPECT_FALSE(driver.shows("display:hdr-comparison"));
     EXPECT_TRUE(inSection("display:icc-profile", "display:color-section"));
     EXPECT_TRUE(inSection("display:dim-slider", "display:comfort-section"));
     EXPECT_TRUE(inSection("display:nightlight-open", "display:comfort-section"));
@@ -665,6 +669,11 @@ TEST(DisplaySections, GroupsControlsAndRevealsDiagnosticRowsOnDemand)
     ASSERT_TRUE(waitFor([&] { return driver.shows("page:displayhdr") && driver.shows("display:hdr-switch"); }));
     EXPECT_TRUE(driver.shows("display:hdr-status"));
     EXPECT_TRUE(driver.shows("display:hdr-white")); // Calibration is primary, not a diagnostic.
+    EXPECT_TRUE(driver.shows("display:hdr-white-slider"));
+    EXPECT_TRUE(driver.shows("display:hdr-comparison"));
+    EXPECT_TRUE(driver.shows("display:hdr-sdr-image"));
+    EXPECT_TRUE(driver.shows("display:hdr-pq-image")); // May be a truthful placeholder while HDR is off.
+    EXPECT_EQ(driver.findAll<NavigationItem>("display:hdr-sample-open").size(), 1u);
     EXPECT_FALSE(driver.shows("display:color-details"));
     EXPECT_FALSE(driver.shows("display:configured-transport"));
     EXPECT_FALSE(driver.shows("display:dim-effective"));
@@ -775,6 +784,8 @@ TEST(DisplaySections, HdrPagePinsThePhysicalOutputAcrossHistoryAndRejectsHotplug
     for (const auto* white : driver.findAll<TextField>("display:hdr-white"))
         EXPECT_FALSE(driver.shows("display:hdr-white") && white->isEnabled());
     EXPECT_FALSE(driver.shows("display:hdr-preview-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-white-slider"));
+    EXPECT_FALSE(driver.shows("display:hdr-comparison"));
     EXPECT_FALSE(driver.shows("display:hdr-reset"));
     EXPECT_EQ(services.hdrRequests().size(), 1u);
     EXPECT_TRUE(services.requests().empty());
@@ -840,6 +851,100 @@ TEST(DisplaySections, LeavingHdrPageRevertsItsAcknowledgedPreviewWithoutChanging
     EXPECT_TRUE(services.requests().empty());
 }
 
+TEST(DisplaySections, HdrWhiteSliderAndNumericFieldAreLocalDraftsUntilPreview)
+{
+    FakeServices services(FakeServices::Layout::Extended, false, FakeServices::ColorApi::BothOutputsHdrExternal);
+    ASSERT_TRUE(services.owned());
+    Scenario scenario("display");
+    auto& driver = scenario.driver;
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:tabs"); }));
+    ASSERT_TRUE(driver.chooseSegment("display:tabs", 1));
+    ASSERT_TRUE(waitFor([&] { return driver.shows("display:hdr-open"); }));
+    ASSERT_TRUE(scrollTo(driver, "page:display", "display:hdr-open"));
+    ASSERT_TRUE(driver.click("display:hdr-open"));
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("page:displayhdr") && driver.shows("display:hdr-white-slider")
+               && driver.shows("display:hdr-white") && driver.text("display:hdr-white") == "310";
+    }));
+
+    auto* hdr = driver.find<SwitchRow>("display:hdr-switch");
+    auto* slider = driver.find<Slider>("display:hdr-white-slider");
+    ASSERT_TRUE(hdr && slider);
+    EXPECT_TRUE(hdr->isChecked());
+    EXPECT_DOUBLE_EQ(slider->value(), 310.0);
+    EXPECT_TRUE(driver.shows("display:hdr-comparison"));
+    EXPECT_TRUE(driver.shows("display:hdr-sdr-image"));
+    EXPECT_TRUE(driver.shows("display:hdr-pq-image"));
+    EXPECT_EQ(driver.findAll<NavigationItem>("display:hdr-sample-open").size(), 1u);
+
+    // Real press/move/release and keyboard events update the numeric draft,
+    // not the compositor. The value is rounded to a valid integer nit value.
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:hdr-white-slider"));
+    ASSERT_TRUE(driver.dragSlider("display:hdr-white-slider", (310.0 - 80.0) / 320.0, 0.5));
+    const int moved = int(std::lround(slider->value()));
+    EXPECT_GE(moved, 80);
+    EXPECT_LE(moved, 400);
+    EXPECT_NE(moved, 310);
+    EXPECT_EQ(driver.text("display:hdr-white"), std::to_string(moved));
+    driver.setKeyboardFocus(true);
+    ASSERT_TRUE(driver.focus("display:hdr-white-slider"));
+    driver.typeKey(key::Right);
+    const int keyed = int(std::lround(slider->value()));
+    EXPECT_GT(keyed, moved);
+    EXPECT_EQ(driver.text("display:hdr-white"), std::to_string(keyed));
+    EXPECT_TRUE(services.hdrRequests().empty());
+    EXPECT_EQ(driver.dialog(), nullptr);
+
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:hdr-white"));
+    replaceText(driver, "display:hdr-white", "401");
+    EXPECT_TRUE(services.hdrRequests().empty()); // Invalid text is not a display request either.
+    replaceText(driver, "display:hdr-white", "340");
+    ASSERT_TRUE(waitFor([&] { return driver.text("display:hdr-white") == "340" && slider->value() == 340.0; }));
+    // Allow any accidentally installed input/debounce timer to fire. The
+    // compositor must not have seen a request until the explicit Preview.
+    TestDriver::waitFor([] { return false; }, 300ms);
+    ASSERT_TRUE(services.hdrRequests().empty());
+    EXPECT_EQ(driver.dialog(), nullptr);
+
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:hdr-preview-white"));
+    ASSERT_TRUE(driver.click("display:hdr-preview-white"));
+    ASSERT_TRUE(waitFor([&] { return services.hdrRequests().size() == 1 && driver.dialog() != nullptr; }));
+    const auto requests = services.hdrRequests();
+    EXPECT_EQ(requests.front().id, "DP-1");
+    EXPECT_EQ(requests.front().instance, "test");
+    EXPECT_EQ(requests.front().generation, 1u);
+    EXPECT_EQ(requests.front().revision, 1u);
+    EXPECT_TRUE(requests.front().hdr);
+    EXPECT_EQ(requests.front().white, 340);
+    auto confirmation = scenario.dialog();
+    ASSERT_TRUE(confirmation);
+    ASSERT_TRUE(confirmation->clickText("Revert"));
+    confirmation.reset();
+    ASSERT_TRUE(waitFor([&] {
+        return services.reverted().size() == 1 && driver.dialog() == nullptr
+               && driver.text("display:hdr-white") == "310" && slider->value() == 310.0;
+    }));
+    EXPECT_TRUE(hdr->isChecked());
+    EXPECT_EQ(services.reverted().front(), "hdr-1");
+    EXPECT_TRUE(services.confirmed().empty());
+
+    // A pending local numeric draft also goes away when the selected output
+    // disappears. It must not be committed against the remaining eDP.
+    ASSERT_TRUE(scrollTo(driver, "page:displayhdr", "display:hdr-white"));
+    replaceText(driver, "display:hdr-white", "350");
+    EXPECT_EQ(services.hdrRequests().size(), 1u);
+    services.unplugLast();
+    ASSERT_TRUE(waitFor([&] {
+        return driver.shows("display:hdr-target-unavailable") && driver.shows("display:hdr-choose-output");
+    }));
+    EXPECT_FALSE(driver.shows("display:hdr-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-white-slider"));
+    EXPECT_FALSE(driver.shows("display:hdr-preview-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-comparison"));
+    EXPECT_EQ(services.hdrRequests().size(), 1u);
+    EXPECT_TRUE(services.requests().empty());
+}
+
 TEST(DisplaySections, OpeningHdrWithoutSelectionNeverChoosesAnOutputSilently)
 {
     FakeServices services(FakeServices::Layout::Extended, false, FakeServices::ColorApi::BothOutputs);
@@ -852,6 +957,8 @@ TEST(DisplaySections, OpeningHdrWithoutSelectionNeverChoosesAnOutputSilently)
     }));
     EXPECT_FALSE(driver.shows("display:hdr-switch"));
     EXPECT_FALSE(driver.shows("display:hdr-white"));
+    EXPECT_FALSE(driver.shows("display:hdr-white-slider"));
+    EXPECT_FALSE(driver.shows("display:hdr-comparison"));
     EXPECT_FALSE(driver.shows("display:hdr-preview-white"));
     ASSERT_TRUE(driver.click("display:hdr-choose-output"));
     ASSERT_TRUE(waitFor([&] {
@@ -878,6 +985,9 @@ TEST(DisplaySections, UnsupportedHdrCannotOfferEditingControls)
         EXPECT_FALSE(driver.shows("display:hdr-switch") && row->control()->isEnabled());
     for (const auto* white : driver.findAll<TextField>("display:hdr-white"))
         EXPECT_FALSE(driver.shows("display:hdr-white") && white->isEnabled());
+    EXPECT_FALSE(driver.shows("display:hdr-white-slider"));
+    EXPECT_FALSE(driver.shows("display:hdr-comparison"));
+    EXPECT_FALSE(driver.shows("display:hdr-sample-open"));
     EXPECT_TRUE(services.hdrRequests().empty());
 }
 

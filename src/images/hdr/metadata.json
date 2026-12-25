@@ -1,0 +1,90 @@
+{
+  "asset": "Golden Bay, Greg Zaal / Poly Haven (CC0 1.0)",
+  "source": {
+    "url": "https://polyhaven.com/a/golden_bay",
+    "license": "https://polyhaven.com/license",
+    "sha256": "b5f67490433718194770d2c69dddc58d566eb360e79c6595fcb6f0b6ac64d051",
+    "size_bytes": 5694366,
+    "color_encoding": "Assumed nominal linear Rec.709/D65, HDRI relative radiance, not calibrated",
+    "file_url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/golden_bay_2k.hdr",
+    "api_md5": "f7322c149988fbe8913824e4992b2042",
+    "source_header_primaries": "not declared",
+    "companion_exr_header": "no chromaticities or whiteLuminance; conventional Rec.709/D65 default",
+    "companion_exr_url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/2k/golden_bay_2k.exr",
+    "assumption_reference": "https://openexr.com/en/rb-3.1/TechnicalIntroduction.html"
+  },
+  "crop": {
+    "width": 768,
+    "height": 320,
+    "projection": "rectilinear",
+    "yaw_turns": 0.702,
+    "pitch_degrees": 4.0,
+    "horizontal_fov_degrees": 110,
+    "supersample": 2
+  },
+  "sdr": {
+    "raw_file": "golden-bay-sdr-xrgb8888.raw",
+    "format": "XRGB8888",
+    "reference_white_nits_for_analysis": 203.0,
+    "color": "sRGB",
+    "absolute": false,
+    "decoded_statistics": {
+      "relative_reference_white_203_fraction": 0.0,
+      "luminance_nits_mean": 34.863485059435526,
+      "luminance_nits_p50": 15.060861977728742,
+      "luminance_nits_p90": 111.94924618303929,
+      "luminance_nits_p99": 198.62728294405292,
+      "luminance_nits_p99_9": 203.0,
+      "luminance_nits_min": 0.8416887915841335,
+      "luminance_nits_max": 203.0,
+      "max_channel_nits": 203.0,
+      "channel_above_203_fraction": 0.0,
+      "luminance_above_400_fraction": 0.0
+    }
+  },
+  "hdr": {
+    "raw_file": "golden-bay-hdr-xr30.raw",
+    "format": "XRGB2101010",
+    "primaries": "BT.2020 D65",
+    "transfer": "ST 2084 PQ",
+    "absolute": true,
+    "signal_range": "full",
+    "reference_white_nits": 203.0,
+    "content_max_channel_cap_nits": 600.0,
+    "pq_nominal_max_nits": 10000.0,
+    "decoded_statistics": {
+      "relative_reference_white_203_fraction": 0.04892578125,
+      "luminance_nits_mean": 41.51346331949473,
+      "luminance_nits_p50": 15.067066581865086,
+      "luminance_nits_p90": 113.97514631295678,
+      "luminance_nits_p99": 354.927777393741,
+      "luminance_nits_p99_9": 587.6234539555289,
+      "luminance_nits_min": 0.8536129712126602,
+      "luminance_nits_max": 587.6234539555289,
+      "max_channel_nits": 587.6234539555289,
+      "channel_above_203_fraction": 0.0925048828125,
+      "luminance_above_400_fraction": 0.008699544270833333
+    }
+  },
+  "storage": {
+    "row_order": "top-down",
+    "stride_bytes": 3072,
+    "bytes_per_image": 983040,
+    "endianness": "little",
+    "alpha": "opaque X bits set"
+  },
+  "grade": {
+    "source_percentile": 85.0,
+    "target_percentile_nits": 60.0,
+    "exposure_scale": 131.980143152448,
+    "shared_knee_nits": 90.0,
+    "sdr_peak_nits": 203.0,
+    "hdr_peak_nits": 590.0
+  },
+  "derived_sha256": {
+    "golden-bay-sdr.png": "11c2ebc73df232b1247ca5da6a8bf48f69eb4e7bd0ecd0c5bf85867eefd5171d",
+    "golden-bay-hdr-xr30.raw": "aa72f2083fc7ef8f841612f13804ae36f7f3ba95e911a620db49528a92ad7e01",
+    "golden-bay-sdr-xrgb8888.raw": "9c43a4d634e30871ccb99202bb5d1ce9070137054e2bcd7516aae8e8c7f4e37c",
+    "golden-bay-hdr-tonemapped-preview.png": "fb4374a6541a3585c3098d2cd55f182dac38841fa7449863244b00a7dc945b1f"
+  }
+}
