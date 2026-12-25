@@ -17,6 +17,7 @@
 #include "base/timer.h"
 #include "cutefish/display/night_light.h"
 #include "cutefish/display/screen.h"
+#include "brightnessstate.h"
 #include "displaymap.h"
 #include "colorpanel.h"
 #include "ui/dialog_window.h"
@@ -76,67 +77,62 @@ public:
         : m_service(base::dbus::Connection::session(), "org.cutefish.Services", "/org/cutefish/Services/Brightness",
                     "org.cutefish.Services.Brightness")
     {
-        m_matches.push_back(m_service.onSignal("displaysChanged", [this](const base::dbus::Message&) { refresh(); }));
+        if (auto* bus = m_service.connection()) {
+            m_watch = bus->watchName(m_service.service(), [this](const std::string& owner) {
+                refresh(!owner.empty());
+            });
+        }
+        m_matches.push_back(m_service.onSignal("displaysChanged", [this](const base::dbus::Message&) {
+            // An unplug/replug can reuse the same connector name.
+            refresh();
+        }));
         m_matches.push_back(
                 m_service.onSignal("displayBrightnessChanged", [this](const base::dbus::Message& message) {
                     std::string display;
                     int32_t value = 0;
-                    if (message.read(display, value))
-                        handleValueChanged(display, value);
+                    if (message.read(display, value) && display == m_state.id()
+                        && m_state.observe(value))
+                        changed.emit();
                 }));
     }
 
     void setDisplay(const std::string& display)
     {
-        if (m_display == display)
-            return;
-        m_display = display;
-        refresh();
+        if (m_state.select(display))
+            refresh();
     }
 
-    bool available() const { return m_available; }
-    // 1 to 100.
-    int value() const { return m_value; }
+    bool available() const { return m_state.value().has_value(); }
+    int value() const { return m_state.value().value_or(0); }
+    bool pending() const { return m_state.pending(); }
+    bool edit(int value) { return m_state.edit(value); }
 
-    void setValue(int value)
+    void flush()
     {
-        if (m_available)
-            m_service.send("setDisplayBrightness", m_display, int32_t(value));
+        if (const auto write = m_state.take())
+            m_service.send("setDisplayBrightness", write->first, int32_t(write->second));
     }
 
-    // available() or value() changed.
     base::Signal<> changed;
 
 private:
-    // Read at once, as the row is shown or not from the page's first frame.
-    void refresh()
+    void refresh(bool readValue = true)
     {
-        const auto displays = m_service.call("displays").value<std::vector<std::string>>();
-        const bool available = !m_display.empty() && displays
-                               && std::find(displays->begin(), displays->end(), m_display) != displays->end();
-        if (available) {
-            if (const auto value = m_service.call("displayBrightness", m_display).value<int32_t>())
-                handleValueChanged(m_display, *value);
+        // Topology and service-owner changes invalidate queued gestures, even if
+        // the connector name (or its reported percentage) is unchanged.
+        m_state.observe(std::nullopt);
+        if (readValue && !m_state.id().empty()) {
+            const auto displays = m_service.call("displays").value<std::vector<std::string>>();
+            if (displays && std::find(displays->begin(), displays->end(), m_state.id()) != displays->end())
+                m_state.observe(m_service.call("displayBrightness", m_state.id()).value<int32_t>());
         }
-        if (m_available != available) {
-            m_available = available;
-            changed.emit();
-        }
-    }
-
-    void handleValueChanged(const std::string& display, int value)
-    {
-        if (display != m_display || value < 0 || m_value == value)
-            return;
-        m_value = value;
         changed.emit();
     }
 
+    BrightnessState m_state;
     base::dbus::Proxy m_service;
     std::vector<base::dbus::Match> m_matches;
-    std::string m_display;
-    bool m_available = false;
-    int m_value = 0;
+    base::dbus::NameWatch m_watch;
 };
 
 // A row whose control spans half of it, as the Qt version's RowSlider and
@@ -253,7 +249,7 @@ public:
         m_screenPage->setLayoutHints({.fillWidth = true});
         buildModes();
         buildArrangement();
-        m_colorPanel=m_screenPage->addChild<OutputColorPanel>();
+        m_colorPanel = m_screenPage->addChild<OutputColorPanel>(&m_screen.client(), &settingsWindow().window());
 
         m_errorCard = content()->addChild<Card>();
         m_errorCard->setName("display:error");
@@ -265,22 +261,12 @@ public:
 
         m_brightnessTimer.setSingleShot(true);
         m_brightnessTimer.setInterval(100ms);
-        m_brightnessTimer.onTimeout = [this] {
-            m_brightness.setValue(int(std::lround(m_brightnessSlider->slider()->value())));
-        };
+        m_brightnessTimer.onTimeout = [this] { m_brightness.flush(); };
         m_temperatureTimer.setSingleShot(true);
         m_temperatureTimer.setInterval(100ms);
         m_temperatureTimer.onTimeout = [this] { m_nightLight.setTemperature(m_pendingTemperature); };
 
         m_subscriptions.push_back(m_screen.stateChanged.connect([this] { updateScreens(); }));
-        m_subscriptions.push_back(m_layoutClient.stateChanged.connect([this] { updateScreens(); }));
-        m_subscriptions.push_back(m_layoutClient.operationFinished.connect([this](DisplayClient::Operation result) {
-            m_layoutBusy = false;
-            if (!result.succeeded || result.degraded)
-                m_layoutError = result.message.empty() ? tr("Could not apply the display arrangement.")
-                                                       : std::move(result.message);
-            updateScreens();
-        }));
         m_subscriptions.push_back(m_screen.outputModel().rowsChanged.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_screen.outputModel().changed.connect([this] { updateScreens(); }));
         m_subscriptions.push_back(m_brightness.changed.connect([this] { updateBrightness(); }));
@@ -304,8 +290,8 @@ private:
         // manual position editor infers placements in row order; that can
         // move a different screen if the chosen neighbour is in a later tab.
         // Send the exact tree through the existing versioned preview API.
-        const auto& state = m_layoutClient.state();
-        if (m_layoutBusy || !m_layoutClient.available() || !state.previewToken.empty()
+        const auto& state = m_screen.client().state();
+        if (!m_screen.client().available() || !state.previewToken.empty()
             || !m_screen.available() || m_screen.busy() || m_screen.pendingConfirmation())
             return;
 
@@ -329,8 +315,8 @@ private:
                 ++row;
             const auto request = std::find_if(requests.begin(), requests.end(),
                                               [&](const auto& candidate) { return candidate.id == id; });
-            // The two clients must agree on the topology and geometry when
-            // the drop is applied, including changes that keep the origin.
+            // Check that the model agrees with the committed topology and
+            // geometry before applying a drag, including changes to the origin.
             if (row == model.count() || request == requests.end() || !model.isEnabled(row)
                 || model.replicationSourceIndex(row) > 0 || model.isPrimary(row) != logical.primary
                 || model.position(row) != OutputModel::Point{logical.x, logical.y}
@@ -367,8 +353,7 @@ private:
         OutputModel current;
         current.setState(state);
         m_layoutError.clear();
-        m_layoutBusy = m_layoutClient.apply(current.requests(), primary, placements, current.mirrorGroups(), true);
-        if (!m_layoutBusy)
+        if (!m_screen.client().apply(current.requests(), primary, placements, current.mirrorGroups(), true))
             m_layoutError = tr("Could not apply the display arrangement.");
         updateScreens();
     }
@@ -385,7 +370,10 @@ private:
         Slider* slider = m_brightnessSlider->slider();
         slider->setRange(1, 100);
         slider->setStepSize(1);
-        slider->onMoved = [this](double) { m_brightnessTimer.start(); };
+        slider->onMoved = [this](double value) {
+            if (m_brightness.edit(int(std::lround(value))))
+                m_brightnessTimer.start();
+        };
         slider->setValueToolTip([](double value) { return std::to_string(std::lround(value)); });
 
         m_resolution = card->addChild<ComboRow>(tr("Resolution"))->control();
@@ -523,16 +511,16 @@ private:
         m_screenName->setVisible(count == 1);
         m_screenTabs->setVisible(count > 1);
         const int row = currentRow();
-        const auto &colorState = m_layoutClient.state();
+        const auto &colorState = m_screen.client().state();
         m_colorPanel->selectOutput(row>=0 && row<count ? model.id(row) : std::string(),colorState.instanceId,
-                                   colorState.topologyGeneration,colorState.appliedRevision,m_layoutClient.available());
+                                   colorState.topologyGeneration,colorState.appliedRevision,m_screen.client().available());
         m_screenName->setText(count > 0 && !model.name(row).empty() ? model.name(row) : tr("Screen"));
         if (m_screen.busy())
             m_layoutError.clear();
         m_screenPage->setEnabled(m_screen.available() && !m_screen.busy() && !m_screen.pendingConfirmation()
-                                 && !m_layoutBusy && m_layoutClient.state().previewToken.empty());
+                                 && m_screen.client().state().previewToken.empty());
 
-        m_mapCard->setEnabled(m_screenPage->isEnabled() && m_layoutClient.available());
+        m_mapCard->setEnabled(m_screenPage->isEnabled() && m_screen.client().available());
         m_mapCard->setVisible(m_map->refresh(model, row));
 
         if (count > 0) {
@@ -584,9 +572,8 @@ private:
                 m_positionX->setText(std::to_string(model.position(row).x));
             if (!m_positionY->hasFocus())
                 m_positionY->setText(std::to_string(model.position(row).y));
-
-            m_brightness.setDisplay(model.drmConnector(row));
         }
+        m_brightness.setDisplay(m_screen.available() && row >= 0 && row < count ? model.drmConnector(row) : std::string());
         updateBrightness();
 
         const auto error = m_layoutError.empty() ? m_screen.error() : m_layoutError;
@@ -597,8 +584,10 @@ private:
 
     void updateBrightness()
     {
+        if (!m_brightness.pending())
+            m_brightnessTimer.stop();
         m_brightnessRow->setVisible(m_brightness.available());
-        if (!m_brightnessSlider->slider()->isPressed() && !m_brightnessTimer.isActive())
+        if (!m_brightnessSlider->slider()->isPressed() && !m_brightness.pending())
             m_brightnessSlider->slider()->setValue(m_brightness.value());
     }
 
@@ -621,12 +610,18 @@ private:
             return;
         }
         const int seconds = m_screen.confirmationSeconds();
-        const std::string text = trn("The previous settings come back in {n} second.",
+        std::string text = trn("The previous settings come back in {n} second.",
                                      "The previous settings come back in {n} seconds.", seconds);
-        if (m_confirmation) {
+        if (!m_screen.error().empty())
+            text = m_screen.error() + "\n" + text;
+        if (m_confirmation && m_confirmation->window()) {
             m_confirmation->setText(text);
             return;
         }
+        // A color confirmation has a tracked persistence result. While that
+        // operation is running, do not recreate a window just closed by Keep.
+        if (m_screen.busy() || (m_confirmation && !m_screen.client().ownsResultPreview()))
+            return;
         m_confirmation = std::make_unique<ConfirmDialog>(&settingsWindow().window(),
                                                          tr("Keep these display settings?"), text);
         m_confirmation->setCancelText(tr("Revert"));
@@ -656,8 +651,6 @@ private:
     }
 
     Screen m_screen;
-    DisplayClient m_layoutClient{"org.cutefish.DisplayConfig"};
-    bool m_layoutBusy = false;
     std::string m_layoutError;
     NightLight m_nightLight;
     Brightness m_brightness;

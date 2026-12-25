@@ -3243,3 +3243,171 @@ msgstr "Система"
 #: src/window/sidebar.cpp
 msgid "Input Devices"
 msgstr "Устройства ввода"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR target headroom"
+msgstr "Целевой запас яркости HDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR display profile"
+msgstr "Цветовой профиль дисплея SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Active"
+msgstr "Активен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Configured, not active"
+msgstr "Настроен, но не активен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose SDR display profile…"
+msgstr "Выбрать цветовой профиль SDR…"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Remove SDR display profile"
+msgstr "Удалить цветовой профиль SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Not configured"
+msgstr "Не настроен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Display configuration changed. Try again."
+msgstr "Конфигурация дисплеев изменилась. Попробуйте снова."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose SDR display profile"
+msgstr "Выбрать цветовой профиль SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "ICC display profiles"
+msgstr "Цветовые профили ICC"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose a readable ICC profile no larger than 4 MiB."
+msgstr "Выберите доступный для чтения ICC-профиль размером не более 4 МиБ."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Waiting for SDR profile preview"
+msgstr "Ожидание предпросмотра цветового профиля SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR profile preview is active"
+msgstr "Предпросмотр цветового профиля SDR активен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Unprofiled SDR preview is active"
+msgstr "Предпросмотр SDR без профиля активен"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Configured output transport"
+msgstr "Настроенный режим вывода"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR (PQ)"
+msgstr "HDR (PQ)"
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR"
+msgstr "SDR"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Blanked"
+msgstr "Изображение погашено"
+
+#: src/pages/display/colorpanel.cpp
+msgid "No presentation"
+msgstr "Нет активного вывода"
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; the display is blanked."
+msgstr "Запрошен HDR; изображение погашено."
+
+#: src/pages/display/colorpanel.cpp
+msgid "The display is blanked."
+msgstr "Изображение погашено."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; no active display presentation."
+msgstr "Запрошен HDR; активный вывод отсутствует."
+
+#: src/pages/display/colorpanel.cpp
+msgid "No active display presentation."
+msgstr "Активный вывод отсутствует."
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; display presentation is unconfirmed."
+msgstr "Запрошен HDR; фактический вывод не подтверждён."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Display presentation is unconfirmed."
+msgstr "Фактический вывод не подтверждён."
+
+#: src/pages/display/colorpanel.cpp
+msgid "Requested rendering gain"
+msgstr "Запрошенный коэффициент яркости"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Applied rendering gain"
+msgstr "Применённый коэффициент яркости"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Saved rendering gain"
+msgstr "Сохранённый коэффициент яркости"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Software dimming"
+msgstr "Программное затемнение"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Preview software dimming"
+msgstr "Предпросмотр программного затемнения"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Software dimming changes rendered light, not the physical backlight. 100% is neutral."
+msgstr "Программное затемнение изменяет яркость изображения, а не физическую подсветку. 100% — без затемнения."
+
+#: src/pages/display/colorpanel.cpp
+msgid "{n}%"
+msgstr "{n}%"
+
+#: src/pages/display/colorpanel.cpp
+msgid "Reset HDR settings"
+msgstr "Сбросить настройки HDR"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Stable display identity or managed renderer unavailable"
+msgstr "Стабильный идентификатор дисплея или управляемый рендеринг недоступны"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Display route unavailable"
+msgstr "Режим вывода недоступен"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Waiting for a newly composited display frame"
+msgstr "Ожидание нового скомпонованного кадра дисплея"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Identity (no software dimming)"
+msgstr "Без программного затемнения"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Software dimming (linear light)"
+msgstr "Программное затемнение (линейный свет)"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Independent active display route required"
+msgstr "Необходим независимый активный режим вывода"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Software dimming unavailable"
+msgstr "Программное затемнение недоступно"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "No eligible independent active physical output"
+msgstr "Нет подходящего независимого активного физического дисплея"
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Specify an output and software gain of 100–1000 permille"
+msgstr "Выберите дисплей и программный коэффициент от 100 до 1000 промилле"

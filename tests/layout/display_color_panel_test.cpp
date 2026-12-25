@@ -3,13 +3,17 @@
 // the outbound IPC boundary are injected. This is not an actual HDR link.
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <unistd.h>
 #include "pagetest.h"
 #include "pages/display/colorpanel.h"
 #include "ui/keys.h"
 #include "ui/label.h"
 #include "ui/test_input.h"
 #include "ui/text_field.h"
+#include "ui/slider.h"
+#include "widgets/sliderrow.h"
 #include "widgets/standardbutton.h"
+#include "widgets/listrow.h"
 
 using namespace cutefish::ui;
 using settings::testing::findView;
@@ -18,11 +22,34 @@ class TestPanel : public settings::OutputColorPanel {
 public:
     using OutputColorPanel::complete;
     using OutputColorPanel::present;
+    using OutputColorPanel::presentSnapshot;
+    using OutputColorPanel::previewIccFile;
+    int imports = 0, clears = 0, dimAttempts = 0, gainPermille = 1000;
     int attempts = 0, white = 0;
     bool hdr = false;
     std::string output;
+    void submitIccPreview(const cutefish::display::OutputColorState &state,
+                          const cutefish::base::dbus::UnixFd &fd) override
+    {
+        ++imports;
+        output = state.id;
+        char byte = 0;
+        EXPECT_EQ(pread(fd.fd(), &byte, 1, 0), 1);
+        EXPECT_EQ(byte, 'Z');
+    }
+    void submitClearIcc(const cutefish::display::OutputColorState &state) override
+    {
+        ++clears;
+        output = state.id;
+    }
+    void submitDimPreview(const cutefish::display::OutputColorSnapshot &state, int value) override
+    {
+        ++dimAttempts;
+        output = state.color.id;
+        gainPermille = value;
+    }
     void submitPreview(
-        const settings::outputcolor::State &state, bool requestedHdr, int requestedWhite) override
+        const cutefish::display::OutputColorState &state, bool requestedHdr, int requestedWhite) override
     {
         ++attempts;
         output = state.id;
@@ -39,7 +66,7 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     window.setContentView(std::move(owned));
     window.resize({ 720, 640 });
     window.show();
-    settings::outputcolor::State state;
+    cutefish::display::OutputColorState state;
     state.id = "DP-test";
     state.supported = true;
     state.requested = true;
@@ -95,4 +122,193 @@ TEST(DisplayColorPanel, KeyboardValidatesPreviewsAndResetsThePresentedPhysicalOu
     EXPECT_EQ(status->text(), "HDR is not available on this output.");
     panel->present({});
     EXPECT_FALSE(panel->isVisible());
+}
+
+TEST(DisplayColorPanel, HidesNewDiagnosticsAndControlsWithoutSupportingState)
+{
+    TestPanel panel;
+    cutefish::display::OutputColorState s;
+    s.id = "eDP-test";
+    auto *headroom = findView<settings::InfoRow>(&panel, "display:hdr-headroom");
+    auto *icc = findView<settings::InfoRow>(&panel, "display:sdr-icc");
+    auto *hdr = findView<settings::SwitchRow>(&panel, "display:hdr-switch");
+    ASSERT_TRUE(headroom && icc && hdr);
+
+    panel.present(s);
+    EXPECT_FALSE(headroom->isVisible()); // Older or SDR-only compositor.
+    EXPECT_FALSE(icc->isVisible());
+    EXPECT_FALSE(hdr->isVisible());
+    s.sdrIcc = cutefish::display::SdrIccState{false, true, "Preview", true, true};
+    panel.present(s);
+    EXPECT_TRUE(icc->isVisible()); // A first ICC preview is active but not yet saved.
+    s.sdrIcc.reset();
+
+    s.active = s.requested = s.supported = true;
+    s.targetHeadroom = 4.5;
+    panel.present(s);
+    EXPECT_TRUE(headroom->isVisible());
+    EXPECT_TRUE(hdr->isVisible());
+
+    s.active = false;
+    s.sdrIcc = cutefish::display::SdrIccState{true, false, "profile rejected"};
+    panel.present(s);
+    EXPECT_FALSE(headroom->isVisible());
+    EXPECT_TRUE(icc->isVisible()); // Diagnostic only, not a switch or picker.
+    s.sdrIcc.reset();
+    panel.present(s);
+    EXPECT_FALSE(icc->isVisible());
+}
+
+TEST(DisplayColorPanel, IccChooserRequiresCapabilityAndFileBelongsToOriginalSelection)
+{
+    TestPanel panel;
+    auto *choose = findView<settings::StandardButton>(&panel, "display:icc-choose");
+    auto *clear = findView<settings::StandardButton>(&panel, "display:icc-clear");
+    ASSERT_TRUE(choose && clear);
+    cutefish::display::OutputColorState s;
+    s.id = "A"; s.instance = "instance"; s.generation = 2; s.revision = 5;
+    panel.present(s);
+    EXPECT_FALSE(choose->isVisible());
+    EXPECT_FALSE(clear->isVisible());
+    s.iccSelectable = true;
+    s.sdrIcc = cutefish::display::SdrIccState{false,false,"Not configured"};
+    panel.present(s);
+    EXPECT_TRUE(choose->isVisible());
+    EXPECT_FALSE(clear->isVisible());
+    char pattern[] = "/tmp/cutefish-settings-icc-XXXXXX";
+    auto fd = cutefish::base::dbus::UnixFd::adopt(mkstemp(pattern));
+    ASSERT_TRUE(fd.isValid());
+    struct Cleanup { const char* p; ~Cleanup(){ unlink(p); } } cleanup{pattern};
+    ASSERT_EQ(write(fd.fd(),"Z",1),1);
+    ASSERT_EQ(ftruncate(fd.fd(),132),0);
+    const auto expected = s;
+    s.id = "B";
+    panel.present(s);
+    panel.previewIccFile(expected,pattern);
+    EXPECT_EQ(panel.imports,0); // Never applies to B after selecting on A.
+    s.id = "A";
+    ++s.revision;
+    panel.present(s);
+    panel.previewIccFile(expected,pattern);
+    EXPECT_EQ(panel.imports,0);
+    panel.previewIccFile(s,"/non-existent/icc-profile");
+    EXPECT_EQ(panel.imports,0);
+    panel.previewIccFile(s,pattern);
+    EXPECT_EQ(panel.imports,1);
+    EXPECT_EQ(panel.output,"A");
+    EXPECT_FALSE(choose->isEnabled());
+    panel.complete(true,"");
+    s.sdrIcc = cutefish::display::SdrIccState{true,true,"Active"};
+    panel.present(s);
+    EXPECT_TRUE(clear->isVisible());
+    ASSERT_TRUE(clear->onClicked);
+    clear->onClicked();
+    EXPECT_EQ(panel.clears,1);
+    EXPECT_EQ(panel.output,"A");
+}
+
+TEST(DisplayColorPanel, DarkOrUnconfirmedPresentationDoesNotClaimSdrOrOfferTransportChange)
+{
+    using namespace cutefish::display;
+    TestPanel panel;
+    auto* status = findView<Label>(&panel, "display:hdr-status");
+    auto* configured = findView<settings::InfoRow>(&panel, "display:configured-transport");
+    auto* hdr = findView<settings::SwitchRow>(&panel, "display:hdr-switch");
+    auto* reset = findView<settings::StandardButton>(&panel, "display:hdr-reset");
+    auto* choose = findView<settings::StandardButton>(&panel, "display:icc-choose");
+    ASSERT_TRUE(status && configured && hdr && reset && choose);
+    OutputColorSnapshot snapshot;
+    snapshot.color.id = "A"; snapshot.color.supported = true; snapshot.color.requested = true;
+    snapshot.color.iccSelectable = true;
+    snapshot.color.sdrIcc = SdrIccState{true,false,"Configured"};
+    snapshot.presentation = OutputPresentationState{true,CrtcPresentationState::Disabled,OutputPresentationRoute::None};
+    panel.presentSnapshot(snapshot);
+    EXPECT_EQ(status->text(),"HDR requested; no active display presentation.");
+    EXPECT_TRUE(configured->isVisible());
+    EXPECT_FALSE(hdr->isEnabled());
+    EXPECT_FALSE(reset->isEnabled());
+    EXPECT_FALSE(choose->isVisible());
+    reset->onClicked(); // Even an injected action cannot send a dark-route preview.
+    EXPECT_EQ(panel.attempts,0);
+
+    snapshot.presentation->route = OutputPresentationRoute::Unknown;
+    snapshot.presentation->crtc = CrtcPresentationState::Unknown;
+    panel.presentSnapshot(snapshot);
+    EXPECT_EQ(status->text(),"HDR requested; display presentation is unconfirmed.");
+    EXPECT_FALSE(hdr->isEnabled());
+    snapshot.presentation->route = OutputPresentationRoute::Blanked;
+    snapshot.presentation->crtc = CrtcPresentationState::Enabled;
+    panel.presentSnapshot(snapshot);
+    EXPECT_EQ(status->text(),"HDR requested; the display is blanked.");
+    EXPECT_FALSE(reset->isEnabled());
+
+    snapshot.presentation->route = OutputPresentationRoute::Sdr;
+    panel.presentSnapshot(snapshot);
+    EXPECT_EQ(status->text(),"HDR requested; SDR output is active.");
+    EXPECT_TRUE(hdr->isEnabled());
+    EXPECT_TRUE(choose->isVisible());
+    // Original protocol without additive fields still works.
+    panel.present(snapshot.color);
+    EXPECT_FALSE(configured->isVisible());
+    EXPECT_TRUE(hdr->isEnabled());
+}
+
+TEST(DisplayColorPanel, SoftwareDimIsAnExplicitSelectedOutputDraftNotAContinuousWrite)
+{
+    using namespace cutefish::display;
+    TestPanel panel;
+    auto* slider = findView<settings::SliderRow>(&panel,"display:dim-slider");
+    auto* preview = findView<settings::StandardButton>(&panel,"display:dim-preview");
+    auto* effective = findView<settings::InfoRow>(&panel,"display:dim-effective");
+    auto* saved = findView<settings::InfoRow>(&panel,"display:dim-saved");
+    ASSERT_TRUE(slider && preview && effective && saved);
+    OutputColorSnapshot s;
+    s.color.id = "A"; s.color.instance = "instance"; s.color.generation = 1; s.color.revision = 1;
+    panel.presentSnapshot(s);
+    EXPECT_FALSE(slider->isVisible());
+    EXPECT_FALSE(preview->isVisible());
+    s.presentation = OutputPresentationState{false,CrtcPresentationState::Enabled,OutputPresentationRoute::Sdr};
+    s.softwareLuminance = SoftwareLuminanceState{true,1000,1000,1000,""};
+    panel.presentSnapshot(s);
+    EXPECT_TRUE(slider->isVisible());
+    EXPECT_TRUE(effective->isVisible());
+    EXPECT_TRUE(saved->isVisible());
+    EXPECT_FALSE(preview->isEnabled());
+    ASSERT_TRUE(slider->onMoved);
+    slider->onMoved(700);
+    slider->onMoved(640);
+    EXPECT_EQ(panel.dimAttempts,0); // Moving never sends a preview.
+    EXPECT_TRUE(preview->isEnabled());
+    preview->onClicked();
+    EXPECT_EQ(panel.dimAttempts,1);
+    EXPECT_EQ(panel.output,"A");
+    EXPECT_EQ(panel.gainPermille,640);
+    EXPECT_FALSE(preview->isEnabled());
+    panel.complete(true,"");
+
+    s.color.id = "B";
+    panel.presentSnapshot(s);
+    EXPECT_EQ(slider->slider()->value(),1000);
+    EXPECT_FALSE(preview->isEnabled());
+    preview->onClicked();
+    EXPECT_EQ(panel.dimAttempts,1);
+    slider->onMoved(800);
+    ++s.color.revision; // An external output operation invalidates the draft.
+    panel.presentSnapshot(s);
+    EXPECT_EQ(slider->slider()->value(),1000);
+    EXPECT_FALSE(preview->isEnabled());
+    preview->onClicked();
+    EXPECT_EQ(panel.dimAttempts,1);
+
+    s.softwareLuminance->effectivePermille.reset();
+    panel.presentSnapshot(s);
+    EXPECT_FALSE(slider->isVisible());
+    EXPECT_FALSE(preview->isVisible());
+    s.softwareLuminance->effectivePermille = 1000;
+    s.presentation->crtc = CrtcPresentationState::Disabled;
+    s.presentation->route = OutputPresentationRoute::None;
+    panel.presentSnapshot(s);
+    EXPECT_FALSE(slider->isVisible());
+    preview->onClicked();
+    EXPECT_EQ(panel.dimAttempts,1);
 }

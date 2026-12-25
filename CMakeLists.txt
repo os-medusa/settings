@@ -46,7 +46,6 @@ set(SETTINGS_CORE_PAGE_SOURCES
     datetime/time.cpp
     datetime/timezonemap.cpp
     display/displaygeometry.cpp
-    display/outputcolor.cpp
     defaultapps/defaultapplications.cpp
     fingerprint/fingers.cpp
     icontheme/iconthemes.cpp
@@ -98,7 +97,9 @@ add_library(settings-ui OBJECT
 )
 target_include_directories(settings-ui PUBLIC src)
 target_compile_definitions(settings-ui PUBLIC SETTINGS_DATA_DIR="${SETTINGS_DATA_DIR}")
-target_link_libraries(settings-ui PUBLIC settings-core Cutefish::Toolkit)
+# The sidebar uses ICU case folding directly even in a display-only build.
+find_package(ICU REQUIRED COMPONENTS uc)
+target_link_libraries(settings-ui PUBLIC settings-core Cutefish::Toolkit ICU::uc)
 
 # A page's own dependencies: src/pages/<page>/page.cmake finds and links
 # them to settings-core, whose models need them, and through it to settings-ui.

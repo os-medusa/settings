@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include <gtest/gtest.h>
 #include <limits>
-#include "pages/display/outputcolor.h"
+#include "cutefish/display/output_color.h"
 
 namespace {
 const std::string reply
@@ -11,14 +11,14 @@ const std::string reply
 }
 TEST(DisplayColor, SelectsPhysicalOutputAndSeparatesRequestedFromActive)
 {
-    const auto a = settings::outputcolor::read(reply, "DP-A");
+    const auto a = cutefish::display::readOutputColorState(reply, "DP-A");
     ASSERT_TRUE(a);
     EXPECT_TRUE(a->requested);
     EXPECT_FALSE(a->active);
     EXPECT_EQ(a->scanoutBits, 0);
     EXPECT_EQ(a->effectiveWhite, 0);
     EXPECT_EQ(a->generation, std::numeric_limits<uint64_t>::max());
-    const auto b = settings::outputcolor::read(reply, "DP-B");
+    const auto b = cutefish::display::readOutputColorState(reply, "DP-B");
     ASSERT_TRUE(b);
     EXPECT_TRUE(b->active);
     EXPECT_EQ(b->white, 390);
@@ -28,14 +28,14 @@ TEST(DisplayColor, SelectsPhysicalOutputAndSeparatesRequestedFromActive)
 }
 TEST(DisplayColor, MalformedOldOrRemovedOutputNeverEnablesControls)
 {
-    EXPECT_FALSE(settings::outputcolor::read(reply, "DP-absent"));
-    EXPECT_FALSE(settings::outputcolor::read("", "DP-A"));
+    EXPECT_FALSE(cutefish::display::readOutputColorState(reply, "DP-absent"));
+    EXPECT_FALSE(cutefish::display::readOutputColorState("", "DP-A"));
     for (const auto *replacement : { "250.5", "null", "401", "-1" }) {
         auto broken = reply;
         broken.replace(broken.find("250"), 3, replacement);
-        EXPECT_FALSE(settings::outputcolor::read(broken, "DP-A"));
+        EXPECT_FALSE(cutefish::display::readOutputColorState(broken, "DP-A"));
     }
     auto old = reply;
     old.replace(old.find("1"), 1, "2");
-    EXPECT_FALSE(settings::outputcolor::read(old, "DP-A"));
+    EXPECT_FALSE(cutefish::display::readOutputColorState(old, "DP-A"));
 }

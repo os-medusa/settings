@@ -3137,3 +3137,171 @@ msgstr ""
 #: src/window/sidebar.cpp
 msgid "Input Devices"
 msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR target headroom"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR display profile"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Active"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Configured, not active"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose SDR display profile…"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Remove SDR display profile"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Not configured"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Display configuration changed. Try again."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose SDR display profile"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "ICC display profiles"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Choose a readable ICC profile no larger than 4 MiB."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Waiting for SDR profile preview"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR profile preview is active"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Unprofiled SDR preview is active"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Configured output transport"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR (PQ)"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "SDR"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Blanked"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "No presentation"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; the display is blanked."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "The display is blanked."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; no active display presentation."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "No active display presentation."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "HDR requested; display presentation is unconfirmed."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Display presentation is unconfirmed."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Requested rendering gain"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Applied rendering gain"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Saved rendering gain"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Software dimming"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Preview software dimming"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Software dimming changes rendered light, not the physical backlight. 100% is neutral."
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "{n}%"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp
+msgid "Reset HDR settings"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Stable display identity or managed renderer unavailable"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Display route unavailable"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Waiting for a newly composited display frame"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Identity (no software dimming)"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Software dimming (linear light)"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Independent active display route required"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Software dimming unavailable"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "No eligible independent active physical output"
+msgstr ""
+
+#: src/pages/display/colorpanel.cpp (compositor diagnostic)
+msgid "Specify an output and software gain of 100–1000 permille"
+msgstr ""
