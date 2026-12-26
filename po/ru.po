@@ -646,6 +646,22 @@ msgstr "Тема курсора"
 msgid "Cursor size"
 msgstr "Размер курсора"
 
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Cursor effects"
+msgstr "Эффекты курсора"
+
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Cat companion"
+msgstr "Живой курсор: кот"
+
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Shows a playful cat next to the pointer. It reacts to motion, clicks and scrolling, and sleeps when idle."
+msgstr "Кот рядом с указателем реагирует на движение, нажатия и прокрутку, а в простое засыпает."
+
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Could not save the cursor setting."
+msgstr "Не удалось сохранить настройку курсора."
+
 #: src/pages/datetime/datetimepage.cpp src/window/pagelist.cpp
 msgid "Date & Time"
 msgstr "Дата и время"

@@ -647,6 +647,22 @@ msgstr ""
 msgid "Cursor size"
 msgstr ""
 
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Cursor effects"
+msgstr ""
+
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Cat companion"
+msgstr ""
+
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Shows a playful cat next to the pointer. It reacts to motion, clicks and scrolling, and sleeps when idle."
+msgstr ""
+
+#: src/pages/cursortheme/cursorthemepage.cpp
+msgid "Could not save the cursor setting."
+msgstr ""
+
 #: src/pages/datetime/datetimepage.cpp src/window/pagelist.cpp
 msgid "Date & Time"
 msgstr ""

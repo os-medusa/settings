@@ -3,8 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
+#include "base/file_watcher.h"
 #include "base/i18n.h"
+#include "base/paths.h"
+#include "base/settings.h"
 #include "cutefish/appearance/appearance.h"
 #include "pages/cursortheme/cursorthemes.h"
 #include "ui/image_view.h"
@@ -15,6 +19,7 @@
 #include "widgets/card.h"
 #include "widgets/imageselectionitem.h"
 #include "widgets/metrics.h"
+#include "widgets/listrow.h"
 #include "widgets/sections.h"
 #include "widgets/sliderrow.h"
 #include "widgets/tilegrid.h"
@@ -79,11 +84,44 @@ public:
         };
         m_size = row->addChild<Label>();
 
+        Section* effects = content()->addChild<Section>(tr("Cursor effects"));
+        Card* effectsCard = effects->addChild<Card>(Card::Style::List);
+        m_cat = effectsCard->addChild<SwitchRow>(tr("Cat companion"));
+        m_cat->setName("cursor:cat-companion");
+        effects->addChild<Footnote>(tr("Shows a playful cat next to the pointer. It reacts to motion, clicks and scrolling, and sleeps when idle."));
+        auto* writeError = effects->addChild<Footnote>(tr("Could not save the cursor setting."));
+        writeError->setVisible(false);
+        updateCat();
+        m_cat->onToggled = [this, writeError](bool enabled) {
+            bool saved;
+            {
+                cutefish::base::Settings settings(catConfigPath());
+                settings.setValue("Appearance/CatCursor", enabled);
+                saved = settings.sync();
+            }
+            updateCat();
+            writeError->setVisible(!saved);
+        };
+        const auto directory = std::filesystem::path(catConfigPath()).parent_path().string();
+        m_catWatch = cutefish::base::FileWatch::directory(directory,
+            [this](const std::string&) { updateCat(); });
+
         m_subscription = m_appearance.changed.connect([this] { update(); });
         update();
     }
 
 private:
+    static std::string catConfigPath()
+    {
+        return cutefish::base::paths::cutefishConfig("cursor");
+    }
+
+    void updateCat()
+    {
+        const cutefish::base::Settings settings(catConfigPath());
+        m_cat->setChecked(settings.boolValue("Appearance/CatCursor", false));
+    }
+
     int themeIndex(const std::string& theme) const
     {
         const std::string id = theme == "default" ? m_themes.defaultTheme : theme;
@@ -110,6 +148,8 @@ private:
     std::vector<ImageSelectionItem*> m_items;
     RowSlider* m_slider;
     Label* m_size;
+    SwitchRow* m_cat;
+    cutefish::base::FileWatch m_catWatch;
 };
 
 } // namespace
